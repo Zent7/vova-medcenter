@@ -20,6 +20,7 @@ from app.api.v1.routes.imports import router as imports_router
 from app.api.v1.routes.medical_records import router as medical_records_router
 from app.api.v1.routes.patient_consents import router as patient_consents_router
 from app.api.v1.routes.payments import router as payments_router
+from app.api.v1.routes.print_agents import router as print_agents_router
 from app.api.v1.routes.print_queue import agent_router as print_agent_router, router as print_jobs_router
 from app.api.v1.routes.recalls import router as recalls_router
 from app.api.v1.routes.reports import router as reports_router
@@ -64,6 +65,7 @@ protected_router.include_router(template_phrases_router, prefix="/template-phras
 protected_router.include_router(doctor_exams_router, prefix="/doctor-exams", tags=["doctor-exams"])
 protected_router.include_router(recalls_router, prefix="/recalls", tags=["recalls"])
 protected_router.include_router(print_jobs_router, prefix="/print-jobs", tags=["print-jobs"])
+protected_router.include_router(print_agents_router, prefix="/print-agents", tags=["print-agents"])
 
 # Без токена доступны только вход, проверка здоровья и ссылки печати. Печатные агенты
 # входят по своему токену агента (X-Print-Agent-Token), а не по токену сотрудника.

@@ -7845,3 +7845,36 @@ table.wst-marks__table td:last-child,
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.pa__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.pa__form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  align-items: end;
+  margin: 12px 0;
+}
+
+.pa__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.pa__token {
+  display: block;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px dashed currentColor;
+  border-radius: 6px;
+  font-family: Consolas, "Courier New", monospace;
+  word-break: break-all;
+  user-select: all;
+}
