@@ -1,0 +1,114 @@
+"""Печатный агент: Word и Excel печатают только на принтер рабочего места.
+
+COM-объекты Word и Excel подменяются. Проверяем, что принтер выбирается до печати, что имя с портом
+(«… на USB001:») принимается, а если Office не выбрал принтер, печать отменяется, и лист не уходит
+на принтер по умолчанию.
+"""
+
+import importlib.util
+from pathlib import Path
+import sys
+import types
+import unittest
+from unittest.mock import patch
+
+
+AGENT_PATH = Path(__file__).resolve().parents[2] / "print_agent" / "main.py"
+_spec = importlib.util.spec_from_file_location("vova_print_agent_main_printer", AGENT_PATH)
+agent = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = agent
+_spec.loader.exec_module(agent)
+
+PRINTER = "ПРИНТЕР на ХОЛОДИЛЬНИКЕ"
+DEFAULT_PRINTER = "Принтер по умолчанию на Ne00:"
+
+
+class FakeDocument:
+    def __init__(self, app: "FakeOffice") -> None:
+        self.app = app
+
+    def PrintOut(self, **kwargs) -> None:
+        self.app.printed_on = self.app.ActivePrinter
+        self.app.copies = kwargs.get("Copies")
+
+    def Close(self, *args) -> None:
+        pass
+
+
+class FakeOffice:
+    """Имитация COM-приложения Word или Excel. ignore_printer=True: выбор принтера не срабатывает."""
+
+    def __init__(self, *, ignore_printer: bool = False) -> None:
+        self.ignore_printer = ignore_printer
+        self._active = DEFAULT_PRINTER
+        self.printed_on: str | None = None
+        self.copies: int | None = None
+        self.quit_called = False
+        self.Visible = False
+        self.DisplayAlerts = True
+        self.Documents = self
+        self.Workbooks = self
+
+    @property
+    def ActivePrinter(self) -> str:
+        return self._active
+
+    @ActivePrinter.setter
+    def ActivePrinter(self, value: str) -> None:
+        # Как в Office: имя принтера возвращается с портом.
+        if not self.ignore_printer:
+            self._active = f"{value} на USB001:"
+
+    def Open(self, path: str, **kwargs) -> FakeDocument:
+        return FakeDocument(self)
+
+    def Quit(self) -> None:
+        self.quit_called = True
+
+
+def _com_modules(app: FakeOffice) -> dict:
+    pythoncom = types.ModuleType("pythoncom")
+    pythoncom.CoInitialize = lambda: None
+    pythoncom.CoUninitialize = lambda: None
+    client = types.ModuleType("win32com.client")
+    client.DispatchEx = lambda name: app
+    win32com = types.ModuleType("win32com")
+    win32com.client = client
+    return {"pythoncom": pythoncom, "win32com": win32com, "win32com.client": client}
+
+
+class PrintToConfiguredPrinterTests(unittest.TestCase):
+    def test_excel_prints_on_configured_printer(self) -> None:
+        app = FakeOffice()
+        with patch.dict(sys.modules, _com_modules(app)):
+            agent.print_excel_workbook(Path("blank.xlsx"), PRINTER, 2)
+        self.assertTrue(app.printed_on.startswith(PRINTER))
+        self.assertEqual(app.copies, 2)
+        self.assertTrue(app.quit_called)
+
+    def test_word_prints_on_configured_printer(self) -> None:
+        app = FakeOffice()
+        with patch.dict(sys.modules, _com_modules(app)):
+            agent.print_word_document(Path("certificate.docx"), PRINTER, 1)
+        self.assertTrue(app.printed_on.startswith(PRINTER))
+        self.assertEqual(app.copies, 1)
+
+    def test_excel_mismatch_cancels_print(self) -> None:
+        app = FakeOffice(ignore_printer=True)
+        with patch.dict(sys.modules, _com_modules(app)):
+            with self.assertRaises(agent.PrintAgentError):
+                agent.print_excel_workbook(Path("blank.xlsx"), PRINTER, 1)
+        self.assertIsNone(app.printed_on)
+        self.assertTrue(app.quit_called)
+
+    def test_word_mismatch_cancels_print(self) -> None:
+        app = FakeOffice(ignore_printer=True)
+        with patch.dict(sys.modules, _com_modules(app)):
+            with self.assertRaises(agent.PrintAgentError):
+                agent.print_word_document(Path("certificate.docx"), PRINTER, 1)
+        self.assertIsNone(app.printed_on)
+        self.assertTrue(app.quit_called)
+
+
+if __name__ == "__main__":
+    unittest.main()

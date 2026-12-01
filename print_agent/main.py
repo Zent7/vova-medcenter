@@ -159,6 +159,15 @@ def download_path(file_name: str) -> Path:
     return target
 
 
+def _ensure_active_printer(active_printer: object, printer_name: str, app_name: str) -> None:
+    # Word и Excel пишут в ActivePrinter имя с портом: «ПРИНТЕР на ХОЛОДИЛЬНИКЕ на USB001:».
+    # Если принтер не выбрался, лист ушел бы на принтер по умолчанию, поэтому печать отменяем.
+    if not str(active_printer or "").startswith(printer_name):
+        raise PrintAgentError(
+            f"{app_name} не выбрал принтер «{printer_name}» (выбран «{active_printer}»). Печать отменена."
+        )
+
+
 def print_word_document(file_path: Path, printer_name: str | None, copies: int) -> None:
     import pythoncom
     import win32com.client
@@ -173,6 +182,7 @@ def print_word_document(file_path: Path, printer_name: str | None, copies: int) 
         if printer_name:
             previous_printer = word.ActivePrinter
             word.ActivePrinter = printer_name
+            _ensure_active_printer(word.ActivePrinter, printer_name, "Word")
         document = word.Documents.Open(
             str(file_path.resolve()),
             ReadOnly=True,
@@ -204,6 +214,9 @@ def print_excel_workbook(file_path: Path, printer_name: str | None, copies: int)
         excel = win32com.client.DispatchEx("Excel.Application")
         excel.Visible = False
         excel.DisplayAlerts = False
+        if printer_name:
+            excel.ActivePrinter = printer_name
+            _ensure_active_printer(excel.ActivePrinter, printer_name, "Excel")
         workbook = excel.Workbooks.Open(str(file_path.resolve()), ReadOnly=True)
         if printer_name:
             workbook.PrintOut(Copies=copies, ActivePrinter=printer_name)
