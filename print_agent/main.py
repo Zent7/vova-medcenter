@@ -206,10 +206,20 @@ def print_word_document(file_path: Path, printer_name: str | None, copies: int) 
         pythoncom.CoUninitialize()
 
 
+def _windows_printer_names() -> set[str]:
+    import win32print
+
+    flags = win32print.PRINTER_ENUM_LOCAL | win32print.PRINTER_ENUM_CONNECTIONS
+    return {str(item[2]) for item in win32print.EnumPrinters(flags)}
+
+
 def print_excel_workbook(file_path: Path, printer_name: str | None, copies: int) -> None:
     import pythoncom
     import win32com.client
 
+    if printer_name and printer_name not in _windows_printer_names():
+        # PrintOut с неизвестным именем принтера молча печатает на принтер по умолчанию, поэтому проверяем сами.
+        raise PrintAgentError(f"Принтер «{printer_name}» не найден в Windows")
     pythoncom.CoInitialize()
     excel = None
     workbook = None
@@ -217,10 +227,10 @@ def print_excel_workbook(file_path: Path, printer_name: str | None, copies: int)
         excel = win32com.client.DispatchEx("Excel.Application")
         excel.Visible = False
         excel.DisplayAlerts = False
-        if printer_name:
-            excel.ActivePrinter = printer_name
-            _ensure_active_printer(excel.ActivePrinter, printer_name, "Excel")
+        # Синхронная печать: Quit не должен оборвать задание, которое ещё уходит в спулер.
+        excel.PrintCommunication = False
         workbook = excel.Workbooks.Open(str(file_path.resolve()), ReadOnly=True)
+        # Application.ActivePrinter в Excel 16 не задаётся (ошибка 0x800A03EC), принтер передаём в самой печати.
         if printer_name:
             workbook.PrintOut(Copies=copies, ActivePrinter=printer_name)
         else:

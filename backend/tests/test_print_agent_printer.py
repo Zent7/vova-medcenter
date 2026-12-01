@@ -28,7 +28,7 @@ class FakeDocument:
         self.app = app
 
     def PrintOut(self, **kwargs) -> None:
-        self.app.printed_on = self.app.ActivePrinter
+        self.app.printed_on = kwargs.get("ActivePrinter") or self.app.ActivePrinter
         self.app.copies = kwargs.get("Copies")
 
     def Close(self, *args) -> None:
@@ -80,11 +80,16 @@ def _com_modules(app: FakeOffice) -> dict:
 class PrintToConfiguredPrinterTests(unittest.TestCase):
     def test_excel_prints_on_configured_printer(self) -> None:
         app = FakeOffice()
-        with patch.dict(sys.modules, _com_modules(app)):
+        with patch.dict(sys.modules, _com_modules(app)), patch.object(
+            agent, "_windows_printer_names", return_value={PRINTER}
+        ):
             agent.print_excel_workbook(Path("blank.xlsx"), PRINTER, 2)
-        self.assertTrue(app.printed_on.startswith(PRINTER))
+        self.assertEqual(app.printed_on, PRINTER)
         self.assertEqual(app.copies, 2)
         self.assertTrue(app.quit_called)
+        # Application.ActivePrinter в Excel не задаём: он падает с ошибкой 0x800A03EC, принтер идёт в PrintOut.
+        self.assertEqual(app.ActivePrinter, DEFAULT_PRINTER)
+        self.assertFalse(app.PrintCommunication)
 
     def test_word_prints_on_configured_printer(self) -> None:
         app = FakeOffice()
@@ -94,13 +99,14 @@ class PrintToConfiguredPrinterTests(unittest.TestCase):
         self.assertEqual(app.copies, 1)
         self.assertFalse(app.DisplayAlerts)
 
-    def test_excel_mismatch_cancels_print(self) -> None:
-        app = FakeOffice(ignore_printer=True)
-        with patch.dict(sys.modules, _com_modules(app)):
+    def test_excel_missing_printer_cancels_print(self) -> None:
+        app = FakeOffice()
+        with patch.dict(sys.modules, _com_modules(app)), patch.object(
+            agent, "_windows_printer_names", return_value={"Другой принтер"}
+        ):
             with self.assertRaises(agent.PrintAgentError):
                 agent.print_excel_workbook(Path("blank.xlsx"), PRINTER, 1)
         self.assertIsNone(app.printed_on)
-        self.assertTrue(app.quit_called)
 
     def test_word_mismatch_cancels_print(self) -> None:
         app = FakeOffice(ignore_printer=True)
