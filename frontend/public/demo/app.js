@@ -760,12 +760,22 @@ function compareServicesForOperator(a, b) {
   return (a.sortOrder || 0) - (b.sortOrder || 0);
 }
 
-function showToast(message) {
+function showToast(message, durationMs = 2400) {
   if (!toast) return;
   toast.textContent = repairDemoText(message);
   toast.classList.remove("hidden");
   clearTimeout(showToast.timer);
-  showToast.timer = setTimeout(() => toast.classList.add("hidden"), 2400);
+  showToast.timer = setTimeout(() => toast.classList.add("hidden"), durationMs);
+}
+
+// Если документ открыт вручную из-за сбоя печати, причина важнее общего «Документ открыт»:
+// показываем её дольше и не даём перебить общим сообщением.
+function showOpenedToast(documentItem, fallbackMessage, extra = "") {
+  if (documentItem?.printReason) {
+    showToast([documentItem.printReason, extra].filter(Boolean).join(" "), 6000);
+    return;
+  }
+  showToast(fallbackMessage);
 }
 
 async function copyTextToClipboard(value, successMessage = "Скопировано") {
@@ -3923,8 +3933,12 @@ async function printGeneratedDocumentDirectly(documentItem, options = {}) {
   const targetWindow = options.targetWindow || null;
   const fileName = documentItem?.fileName || documentItem?.file_name || "";
   const title = documentItem?.title || fileName || "документ";
+  if (documentItem) documentItem.printReason = "";
   const openManually = async (message) => {
-    if (message) showToast(message);
+    if (message) {
+      if (documentItem) documentItem.printReason = message;
+      showToast(message, 6000);
+    }
     await openGeneratedDocumentDirectly(documentItem, options);
     return "opened";
   };
@@ -3940,8 +3954,9 @@ async function printGeneratedDocumentDirectly(documentItem, options = {}) {
       body: { file_name: fileName, copies: 1 },
     });
   } catch (error) {
-    // 409 — печатный агент не в сети. Тогда печатаем по-старому, без лишних сообщений.
-    return openManually();
+    // 409 — печатного агента нет в сети. Документ открываем вручную и говорим, почему.
+    const reason = error?.status === 409 ? "Печатный агент не в сети." : "Не удалось отправить на печать.";
+    return openManually(`${reason} Документ открыт для ручной печати.`);
   }
 
   showToast(`Отправили на печать: ${title}`);
@@ -10766,7 +10781,7 @@ async function printChairmanDocumentFromExam(examId, options = {}) {
     const documentItem = await printDocumentForVisit(directPrintType, client, visit, { targetWindow });
     window.closeSportCard?.();
     if (documentItem?.printOutcome === "opened") {
-      showToast(`Документ открыт: ${documentItem?.title || "документ"}`);
+      showOpenedToast(documentItem, `Документ открыт: ${documentItem?.title || "документ"}`);
     }
     return documentItem;
   } catch (error) {
@@ -11921,7 +11936,7 @@ async function openDriverPrintFlow(options = {}) {
           await markPrintedDocument(result.generated_document_id, true);
           actionModal.classList.add("hidden");
           if (printOutcome === "opened") {
-            showToast(`Документ открыт: ${printedDocument.blankNumber || printedDocument.title}`);
+            showOpenedToast(printedDocument, `Документ открыт: ${printedDocument.blankNumber || printedDocument.title}`);
           }
         } catch (error) {
           showToast(humanizeApiError(error, "Не удалось подтвердить открытие оборота"));
@@ -11967,7 +11982,7 @@ async function openDriverPrintFlow(options = {}) {
       };
       const printOutcome = await printGeneratedDocumentDirectly(documentItem, { targetWindow: options.targetWindow });
       if (printOutcome === "opened") {
-        showToast(`Документ открыт: ${documentItem?.title || "документ"}`);
+        showOpenedToast(documentItem, `Документ открыт: ${documentItem?.title || "документ"}`);
       }
     } catch (error) {
       if (options.targetWindow && !options.targetWindow.closed) {
@@ -13353,7 +13368,7 @@ async function printContractForCurrentVisit({ rerender = true, centerName = "" }
       ...(centerName ? { templateCenterName: centerName } : {}),
     });
     if (documentItem?.printOutcome === "opened") {
-      showToast(`Договор открыт: ${documentItem?.title || "документ"}${centerName ? ` (${centerName})` : ""}`);
+      showOpenedToast(documentItem, `Договор открыт: ${documentItem?.title || "документ"}${centerName ? ` (${centerName})` : ""}`);
     }
   } catch (error) {
     showDocumentTargetError(targetWindow, humanizeApiError(error, "Не удалось открыть договор"));
@@ -15253,7 +15268,11 @@ function bindContentEvents() {
           window.closeDoctorExamCard?.();
           const assignedNumber = String(documentItem?.blankNumber || "").trim();
           if (documentItem?.printOutcome === "opened") {
-            showToast(`Документ открыт: ${documentItem?.title || actionLabel}${assignedNumber ? `. Номер: ${assignedNumber}` : ""}`);
+            showOpenedToast(
+              documentItem,
+              `Документ открыт: ${documentItem?.title || actionLabel}${assignedNumber ? `. Номер: ${assignedNumber}` : ""}`,
+              assignedNumber ? `Номер бланка: ${assignedNumber}.` : ""
+            );
           } else if (documentItem?.printOutcome === "printed") {
             showToast(`Напечатано: ${documentItem?.title || actionLabel}${assignedNumber ? `. Номер: ${assignedNumber}` : ""}`);
           } else if (documentItem?.printOutcome !== "pending" && assignedNumber) {

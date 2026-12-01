@@ -92,6 +92,7 @@ class PrintToConfiguredPrinterTests(unittest.TestCase):
             agent.print_word_document(Path("certificate.docx"), PRINTER, 1)
         self.assertTrue(app.printed_on.startswith(PRINTER))
         self.assertEqual(app.copies, 1)
+        self.assertFalse(app.DisplayAlerts)
 
     def test_excel_mismatch_cancels_print(self) -> None:
         app = FakeOffice(ignore_printer=True)
@@ -108,6 +109,25 @@ class PrintToConfiguredPrinterTests(unittest.TestCase):
                 agent.print_word_document(Path("certificate.docx"), PRINTER, 1)
         self.assertIsNone(app.printed_on)
         self.assertTrue(app.quit_called)
+
+
+class RunForeverSurvivesErrorsTests(unittest.TestCase):
+    def test_unexpected_error_does_not_stop_the_agent(self) -> None:
+        calls: list[int] = []
+
+        def fake_poll_once(**kwargs) -> bool:
+            calls.append(1)
+            if len(calls) == 1:
+                raise ValueError("неожиданный ответ")
+            raise KeyboardInterrupt  # конец бесконечного цикла для теста
+
+        config = agent.AgentConfig(server="https://example.test", token="token")
+        with patch.object(agent, "poll_once", side_effect=fake_poll_once), patch.object(
+            agent.ServerClient, "heartbeat", return_value={}
+        ), patch.object(agent.time, "sleep", return_value=None), patch.object(agent.log, "exception"):
+            with self.assertRaises(KeyboardInterrupt):
+                agent.run_forever(config, dry_run=True)
+        self.assertEqual(len(calls), 2)
 
 
 if __name__ == "__main__":

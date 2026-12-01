@@ -22,6 +22,7 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass
+from logging.handlers import RotatingFileHandler
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
@@ -45,6 +46,7 @@ def _app_dir() -> Path:
 
 
 DEFAULT_CONFIG_PATH = _app_dir() / "agent.json"
+LOG_PATH = _app_dir() / "agent.log"
 HEARTBEAT_SECONDS = 20
 IDLE_POLL_SECONDS = 2
 ERROR_RETRY_SECONDS = 10
@@ -179,6 +181,7 @@ def print_word_document(file_path: Path, printer_name: str | None, copies: int) 
     try:
         word = win32com.client.DispatchEx("Word.Application")
         word.Visible = False
+        word.DisplayAlerts = 0  # wdAlertsNone: окна предупреждений Word не показываются, иначе печать встанет
         if printer_name:
             previous_printer = word.ActivePrinter
             word.ActivePrinter = printer_name
@@ -270,15 +273,16 @@ def handle_job(
     if not 1 <= copies <= MAX_COPIES:
         copies = 1
     printer_name = str(job.get("printer_name") or "").strip() or None
+    log.info("Задание %s взято, копий %s", job_id, copies)
     target: Path | None = None
     try:
         target = download_path(file_name)
         client.download(print_file_url(config, str(job["file_url"])), target)
         if dry_run:
-            log.info("Тестовый режим: задание %s (%s) не отправлено на принтер", job_id, file_name)
+            log.info("Тестовый режим: задание %s не отправлено на принтер", job_id)
         else:
             print_fn(target, printer_name, copies)
-            log.info("Напечатано: задание %s, %s, копий %s", job_id, file_name, copies)
+            log.info("Напечатано: задание %s, копий %s", job_id, copies)
         _report_with_retries(client, job_id, ok=True)
     except Exception as exc:  # любая ошибка печати возвращается на сервер и видна сотруднику
         message = str(exc) or exc.__class__.__name__
@@ -319,6 +323,9 @@ def run_forever(config: AgentConfig, *, dry_run: bool) -> None:
         except (URLError, OSError, PrintAgentError) as exc:
             log.warning("Нет связи с сервером или ошибка ответа: %s", exc)
             time.sleep(ERROR_RETRY_SECONDS)
+        except Exception:  # любая другая ошибка не останавливает агент: пишем в журнал и продолжаем
+            log.exception("Неожиданная ошибка в цикле агента, продолжаю работу")
+            time.sleep(ERROR_RETRY_SECONDS)
 
 
 def check_connection(config: AgentConfig) -> int:
@@ -340,9 +347,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _setup_logging() -> None:
+    """Журнал пишем в agent.log рядом с программой, чтобы сбой было видно и после перезапуска."""
+    handlers: list[logging.Handler] = []
+    try:
+        handlers.append(RotatingFileHandler(LOG_PATH, maxBytes=1_000_000, backupCount=3, encoding="utf-8"))
+    except OSError:
+        pass  # папка без права на запись: журнал останется только в консоли
+    if sys.stderr is not None:
+        handlers.append(logging.StreamHandler())
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", handlers=handlers)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    _setup_logging()
     try:
         config = load_config(args.config)
     except PrintAgentError as exc:
