@@ -42,6 +42,9 @@ powershell -ExecutionPolicy Bypass -File .\install-print-agent.ps1
 
 Ручные шаги ниже делают то же самое.
 
+Если рядом с установщиком лежит `vova-print-agent.exe` (см. «Сборка exe»), Python на ПК не нужен:
+установщик и автозапуск используют exe.
+
 1. Скопируйте `agent.example.json` в `agent.json` в этой папке.
 2. Впишите адрес сайта и токен:
 
@@ -79,6 +82,19 @@ cd print_agent
 
 Режим `-DryRun` забирает задания, но не отправляет их на принтер. Его удобно использовать для проверки
 связи без бумаги.
+
+## Сборка vova-print-agent.exe
+
+Сборка идёт на машине с Python 3.11–3.14, а не на ПК клиники:
+
+```powershell
+cd print_agent
+powershell -ExecutionPolicy Bypass -File .\build-exe.ps1
+```
+
+Получится `print_agent\vova-print-agent.exe`. Exe в git не кладём (см. `.gitignore`). В нём есть сам Python,
+поэтому на ПК клиники его ставить не нужно. Word и Excel по-прежнему нужны. Неподписанный exe Windows
+SmartScreen может показать предупреждение о неизвестном издателе: «Подробнее» → «Выполнить в любом случае».
 
 ## Что делает агент
 

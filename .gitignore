@@ -49,3 +49,8 @@ tmp_*
 
 # Local client data exports
 demo/legacy-data.js
+
+# Сборка exe для ПК клиники (не в git)
+print_agent/vova-print-agent.exe
+print_agent/build/
+print_agent/.build-venv/

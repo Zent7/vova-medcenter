@@ -18,6 +18,7 @@ import json
 import logging
 from pathlib import Path
 import re
+import sys
 import tempfile
 import time
 from dataclasses import dataclass
@@ -30,7 +31,20 @@ from urllib.request import Request, urlopen
 SUPPORTED_WORD_EXTENSIONS = {".doc", ".docx"}
 SUPPORTED_EXCEL_EXTENSIONS = {".xls", ".xlsx"}
 SUPPORTED_EXTENSIONS = SUPPORTED_WORD_EXTENSIONS | SUPPORTED_EXCEL_EXTENSIONS
-DEFAULT_CONFIG_PATH = Path(__file__).resolve().with_name("agent.json")
+
+
+def _app_dir() -> Path:
+    """Папка программы: рядом с main.py, а в собранном exe — рядом с самим exe.
+
+    В onefile-сборке __file__ указывает во временную папку распаковки, поэтому agent.json
+    искать надо рядом с exe, где его положил установщик.
+    """
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+DEFAULT_CONFIG_PATH = _app_dir() / "agent.json"
 HEARTBEAT_SECONDS = 20
 IDLE_POLL_SECONDS = 2
 ERROR_RETRY_SECONDS = 10
