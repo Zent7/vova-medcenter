@@ -33,6 +33,15 @@ python scripts/create_print_agent.py --revoke 3
 
 ## Настройка на рабочем месте
 
+Быстрый вариант: из этой папки запустите установку. Она проверит Word, Excel и Python, создаст `.venv`,
+спросит токен, создаст `agent.json` и проверит связь с сервером:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install-print-agent.ps1
+```
+
+Ручные шаги ниже делают то же самое.
+
 1. Скопируйте `agent.example.json` в `agent.json` в этой папке.
 2. Впишите адрес сайта и токен:
 
