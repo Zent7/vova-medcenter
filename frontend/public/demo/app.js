@@ -483,10 +483,10 @@ function canAccessBlanksWorkspace() {
   return ["admin", "chairman", "doctor"].includes(appState.auth.roleCode);
 }
 
-// Удаление всех клиентов необратимо, поэтому кнопка есть только у председателя;
+// Удаление всех клиентов необратимо, поэтому кнопка есть только у админа;
 // сервер проверяет то же, см. require_client_purge_access.
 function canPurgeAllClients() {
-  return appState.auth.roleCode === "chairman";
+  return appState.auth.roleCode === "admin";
 }
 
 const columnKeys = [

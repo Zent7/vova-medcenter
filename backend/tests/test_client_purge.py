@@ -79,10 +79,10 @@ class ClientPurgeTests(unittest.TestCase):
 
     def _seed(self, db):
         db.add(BlankType(code=BLANK_TYPE_DRIVER_MEDICAL_CERTIFICATE, name="Водительская", is_active=True))
-        role = Role(code="chairman", name="Председатель")
+        role = Role(code="admin", name="Админ")
         db.add(role)
         db.flush()
-        db.add(User(id=1, role_id=role.id, login="chairman", password_hash="-", full_name="Председатель"))
+        db.add(User(id=1, role_id=role.id, login="admin", password_hash="-", full_name="Админ"))
         center = Center(code="first", name="Медцентр 1")
         template = DocumentTemplate(code="purge_test", name="Справка", file_name="template.docx")
         service = Service(code="ВУ", name="Водительская справка")
@@ -235,10 +235,10 @@ class ClientPurgeTests(unittest.TestCase):
 
     def test_purge_on_an_empty_base_does_nothing(self):
         with self.Session() as db:
-            role = Role(code="chairman", name="Председатель")
+            role = Role(code="admin", name="Админ")
             db.add(role)
             db.flush()
-            db.add(User(id=1, role_id=role.id, login="chairman", password_hash="-", full_name="Председатель"))
+            db.add(User(id=1, role_id=role.id, login="admin", password_hash="-", full_name="Админ"))
             db.commit()
 
             result, file_paths = purge_all_clients(db, user_id=1)
@@ -265,11 +265,11 @@ class ClientPurgeTests(unittest.TestCase):
         handled = {table.name for table in PURGED_TABLES} | {table.name for table in DETACHED_TABLES}
         self.assertEqual(dependents, handled)
 
-    def test_only_chairman_may_purge_clients(self):
-        chairman = SimpleNamespace(role=SimpleNamespace(code="chairman"))
-        self.assertIs(require_client_purge_access(current_user=chairman), chairman)
+    def test_only_admin_may_purge_clients(self):
+        admin = SimpleNamespace(role=SimpleNamespace(code="admin"))
+        self.assertIs(require_client_purge_access(current_user=admin), admin)
 
-        for role in (SimpleNamespace(code="admin"), SimpleNamespace(code="operator"), SimpleNamespace(code="doctor"), None):
+        for role in (SimpleNamespace(code="chairman"), SimpleNamespace(code="operator"), SimpleNamespace(code="doctor"), None):
             with self.assertRaises(HTTPException) as error:
                 require_client_purge_access(current_user=SimpleNamespace(role=role))
             self.assertEqual(error.exception.status_code, 403)

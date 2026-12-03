@@ -513,8 +513,8 @@ def list_deleted_clients(
     ]
 
 
-# Полное удаление всех клиентов необратимо, поэтому доступно только председателю.
-CLIENT_PURGE_ROLE_CODES = ("chairman",)
+# Полное удаление всех клиентов необратимо, поэтому доступно только админу.
+CLIENT_PURGE_ROLE_CODES = ("admin",)
 
 
 def require_client_purge_access(current_user: User = Depends(get_current_user)) -> User:
@@ -522,7 +522,7 @@ def require_client_purge_access(current_user: User = Depends(get_current_user)) 
     if role_code not in CLIENT_PURGE_ROLE_CODES:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Удалять всех клиентов может только председатель",
+            detail="Удалять всех клиентов может только админ",
         )
     return current_user
 
