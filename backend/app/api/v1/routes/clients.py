@@ -15,9 +15,19 @@ from app.models.encounter_service import EncounterService
 from app.models.medical_record import MedicalRecord
 from app.models.service import Service
 from app.models.user import User
-from app.schemas.client import ClientCreate, ClientNotesUpdate, ClientRead, ClientSearchRead, ClientUpdate, DeletedClientRead
+from app.schemas.client import (
+    ClientCreate,
+    ClientNotesUpdate,
+    ClientPurgePreview,
+    ClientPurgeResult,
+    ClientRead,
+    ClientSearchRead,
+    ClientUpdate,
+    DeletedClientRead,
+)
 from app.services.audit import write_audit_log
 from app.services.client_centers import client_in_centers_condition, resolve_center_ids, set_client_centers
+from app.services.client_purge import count_client_data, delete_document_files, purge_all_clients
 from app.services.duplicates import build_duplicate_check_keys
 from app.services.notifications import build_deletion_email_body, notify_change, send_deletion_notification
 from app.services.system_user import get_system_user_id
@@ -501,6 +511,62 @@ def list_deleted_clients(
         for client in clients
         if client.deleted_at is not None
     ]
+
+
+# Полное удаление всех клиентов необратимо, поэтому доступно только председателю.
+CLIENT_PURGE_ROLE_CODES = ("chairman",)
+
+
+def require_client_purge_access(current_user: User = Depends(get_current_user)) -> User:
+    role_code = current_user.role.code if current_user.role is not None else ""
+    if role_code not in CLIENT_PURGE_ROLE_CODES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Удалять всех клиентов может только председатель",
+        )
+    return current_user
+
+
+# Маршруты объявлены до /{client_id}: иначе «purge-all» попал бы туда вместо номера клиента.
+@router.get("/purge-all/preview", response_model=ClientPurgePreview)
+def preview_purge_all_clients(
+    current_user: User = Depends(require_client_purge_access),
+    db: Session = Depends(get_db),
+) -> ClientPurgePreview:
+    return ClientPurgePreview(**count_client_data(db))
+
+
+@router.post("/purge-all", response_model=ClientPurgeResult)
+def purge_all_clients_endpoint(
+    current_user: User = Depends(require_client_purge_access),
+    db: Session = Depends(get_db),
+) -> ClientPurgeResult:
+    """Удаляет всех клиентов всех медцентров вместе с визитами, документами и медкартами."""
+
+    deleted_by = current_user.full_name
+    result, file_paths = purge_all_clients(db, user_id=current_user.id)
+    db.commit()
+    files_deleted = delete_document_files(file_paths)
+
+    try:
+        send_deletion_notification(
+            subject="Удалены все клиенты",
+            body=build_deletion_email_body(
+                entity_label="все клиенты всех медцентров",
+                entity_id=0,
+                deleted_by=deleted_by,
+                deleted_at=datetime.now(timezone.utc).isoformat(),
+                details={
+                    "Клиентов": result["clients_deleted"],
+                    "Визитов": result["encounters_deleted"],
+                    "Документов": result["documents_deleted"],
+                },
+            ),
+        )
+    except Exception:
+        # Письмо не должно мешать работе; удаление уже записано в журнал аудита.
+        pass
+    return ClientPurgeResult(**result, files_deleted=files_deleted)
 
 
 @router.get("/{client_id}", response_model=ClientRead)

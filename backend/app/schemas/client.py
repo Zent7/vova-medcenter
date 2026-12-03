@@ -114,3 +114,17 @@ class DeletedClientRead(BaseModel):
     full_name: str
     birth_date: date
     deleted_at: datetime
+
+
+class ClientPurgePreview(BaseModel):
+    clients: int
+    encounters: int
+    documents: int
+
+
+class ClientPurgeResult(BaseModel):
+    clients_deleted: int
+    encounters_deleted: int
+    documents_deleted: int
+    blanks_detached: int
+    files_deleted: int

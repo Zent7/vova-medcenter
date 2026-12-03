@@ -483,6 +483,12 @@ function canAccessBlanksWorkspace() {
   return ["admin", "chairman", "doctor"].includes(appState.auth.roleCode);
 }
 
+// Удаление всех клиентов необратимо, поэтому кнопка есть только у председателя;
+// сервер проверяет то же, см. require_client_purge_access.
+function canPurgeAllClients() {
+  return appState.auth.roleCode === "chairman";
+}
+
 const columnKeys = [
   "encounterDate",
   "fio",
@@ -7321,6 +7327,57 @@ async function commitClientImport() {
   }
 }
 
+const CLIENTS_PURGE_CONFIRM_WORDS = "УДАЛИТЬ ВСЕХ";
+
+async function purgeAllClients() {
+  if (data.clientsPurging) return;
+  let preview;
+  try {
+    preview = await apiRequest("/clients/purge-all/preview");
+  } catch (error) {
+    showToast(humanizeApiError(error, "Не удалось посчитать клиентов"));
+    return;
+  }
+  const answer = window.prompt(
+    "Удалить ВСЕХ клиентов всех медцентров?\n\n" +
+      `Будут удалены клиенты (${Number(preview?.clients || 0)}), визиты (${Number(preview?.encounters || 0)}) ` +
+      `и документы (${Number(preview?.documents || 0)}), а также оплаты, медкарты, журналы и файлы документов. ` +
+      "Выданные номерные бланки останутся израсходованными, но без клиента. Нумерация пациентов начнётся с 1. " +
+      "Вернуть удалённое нельзя.\n\n" +
+      `Чтобы подтвердить, введите ${CLIENTS_PURGE_CONFIRM_WORDS}`,
+    "",
+  );
+  if (answer === null) return;
+  if (answer.trim().replace(/\s+/g, " ").toUpperCase() !== CLIENTS_PURGE_CONFIRM_WORDS) {
+    showToast(`Удаление отменено: не введено ${CLIENTS_PURGE_CONFIRM_WORDS}`);
+    return;
+  }
+
+  data.clientsPurging = true;
+  renderApp();
+  let result;
+  try {
+    result = await apiRequest("/clients/purge-all", { method: "POST" });
+  } catch (error) {
+    data.clientsPurging = false;
+    renderApp();
+    showToast(humanizeApiError(error, "Не удалось удалить клиентов"));
+    return;
+  }
+  // Карточки, визиты и выбранный клиент в памяти и в localStorage больше не существуют:
+  // проще всего начать с чистой страницы.
+  try {
+    window.localStorage?.removeItem(SELECTION_STORAGE_KEY);
+  } catch {
+    // Хранилище браузера может быть недоступно; выбор клиента просто не восстановится.
+  }
+  window.alert(
+    `Клиенты удалены: ${Number(result?.clients_deleted || 0)}, визитов ${Number(result?.encounters_deleted || 0)}, ` +
+      `документов ${Number(result?.documents_deleted || 0)}. Страница обновится.`,
+  );
+  window.location.reload();
+}
+
 function renderClientImportPage() {
   const preview = data.importPreview;
   return `
@@ -7377,6 +7434,23 @@ function renderClientImportPage() {
         ${data.importLoading ? '<p class="muted">Идет обработка файла...</p>' : ""}
         ${data.importError ? `<div class="empty">${escapeHtml(data.importError)}</div>` : ""}
         ${data.importSuccess ? `<div class="import-success">${escapeHtml(data.importSuccess)}</div>` : ""}
+
+        ${
+          canPurgeAllClients()
+            ? `
+        <div class="import-upload-box">
+          <div class="field field--wide">
+            <strong>Удалить всех клиентов</strong>
+            <span class="muted">Все клиенты всех медцентров вместе с визитами, документами, оплатами и медкартами. Вернуть нельзя.</span>
+          </div>
+          <div class="import-upload-box__actions">
+            <button class="ghost-button danger-button" id="purgeAllClientsButton" ${data.clientsPurging ? "disabled" : ""}>${
+              data.clientsPurging ? "Удаление..." : "Удалить всех клиентов"
+            }</button>
+          </div>
+        </div>`
+            : ""
+        }
       </article>
 
       ${
@@ -13684,6 +13758,8 @@ function bindContentEvents() {
   if (commitClientImportButton) {
     commitClientImportButton.addEventListener("click", () => commitClientImport());
   }
+
+  document.getElementById("purgeAllClientsButton")?.addEventListener("click", () => purgeAllClients());
 
   const refreshRecallCalendar = document.getElementById("refreshRecallCalendar");
   if (refreshRecallCalendar) {
