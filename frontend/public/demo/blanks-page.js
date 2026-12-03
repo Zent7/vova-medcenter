@@ -69,10 +69,45 @@
   const BLANKS_CLEAR_CONFIRM_WORD = "ОЧИСТИТЬ";
   let blanksSearchTimer = null;
 
-  // Очистка стирает все партии и номера медцентра без возможности вернуть,
-  // поэтому она доступна только председателю — это же проверяет бэкенд.
+  // Очистка удаляет номера медцентра без возможности вернуть, поэтому обе
+  // кнопки очистки доступны только председателю — это же проверяет бэкенд.
   function canClearBlanks() {
     return window.appState?.auth?.roleCode === "chairman";
+  }
+
+  async function runBlanksClear({ path, question, doneMessage }) {
+    const data = window.data || {};
+    if (data.blanksClearing) return;
+    const answer = window.prompt(`${question}\n\nЧтобы подтвердить, введите слово ${BLANKS_CLEAR_CONFIRM_WORD}`, "");
+    if (answer === null) return;
+    if (answer.trim().toUpperCase() !== BLANKS_CLEAR_CONFIRM_WORD) {
+      window.showToast?.(`Очистка отменена: слово ${BLANKS_CLEAR_CONFIRM_WORD} не введено`);
+      return;
+    }
+
+    data.blanksClearing = true;
+    window.renderApp?.();
+    try {
+      const centerId = await window.resolveWorkspaceCenterId?.();
+      const result = await window.apiRequest(path, {
+        method: "POST",
+        body: JSON.stringify({ center_id: Number(centerId) }),
+      });
+      window.appState.blanksFormOpen = false;
+      window.appState.blanksHistorySearch = "";
+      resetFormsPage();
+      window.persistDemoState?.();
+      window.showToast?.(doneMessage(result));
+    } catch (error) {
+      window.showToast?.(
+        window.humanizeApiError
+          ? window.humanizeApiError(error, "Не удалось очистить бланки")
+          : String(error?.message || error || "Не удалось очистить бланки"),
+      );
+    } finally {
+      data.blanksClearing = false;
+      await loadBlanksData({ force: true });
+    }
   }
 
   function getFormsPage() {
@@ -837,7 +872,10 @@
             <button type="button" class="ghost-button" data-blanks-refresh>Обновить</button>
             ${
               canClearBlanks()
-                ? `<button type="button" class="ghost-button danger-button" data-blanks-clear ${data.blanksClearing ? "disabled" : ""}>${
+                ? `<button type="button" class="ghost-button danger-button" data-blanks-clear-free ${data.blanksClearing ? "disabled" : ""}>${
+                    data.blanksClearing ? "Очистка..." : "Очистить свободные"
+                  }</button>
+                  <button type="button" class="ghost-button danger-button" data-blanks-clear ${data.blanksClearing ? "disabled" : ""}>${
                     data.blanksClearing ? "Очистка..." : "Очистить бланки"
                   }</button>`
                 : ""
@@ -874,53 +912,42 @@
       loadBlanksData({ force: true });
     });
 
-    document.querySelector("[data-blanks-clear]")?.addEventListener("click", async () => {
+    document.querySelector("[data-blanks-clear-free]")?.addEventListener("click", () => {
       const data = window.data || {};
-      if (data.blanksClearing) return;
+      const centerName = window.getWorkspaceCenterName?.() || window.appState?.centerFilter || "Медцентр";
+      const freeCount = (Array.isArray(data.blanksStats) ? data.blanksStats : []).reduce(
+        (total, item) => total + Number(item.free || 0),
+        0,
+      );
+      return runBlanksClear({
+        path: "/blanks/clear-free",
+        question:
+          `Удалить все свободные бланки медцентра «${centerName}»?\n\n` +
+          `Будут удалены свободные номера (${freeCount}) всех типов. Выданные, испорченные и аннулированные ` +
+          "номера и история выдачи останутся. Партии и пачки без номеров исчезнут. " +
+          "Удалённые номера можно завести заново через «Добавить». Вернуть удалённое нельзя.",
+        doneMessage: (result) =>
+          `Свободные бланки удалены: номеров ${Number(result?.forms_deleted || 0)}, пустых партий ${Number(result?.batches_deleted || 0)}`,
+      });
+    });
+
+    document.querySelector("[data-blanks-clear]")?.addEventListener("click", () => {
+      const data = window.data || {};
       const centerName = window.getWorkspaceCenterName?.() || window.appState?.centerFilter || "Медцентр";
       const batchesCount = Array.isArray(data.blanksBatches) ? data.blanksBatches.length : 0;
       const formsCount = (Array.isArray(data.blanksStats) ? data.blanksStats : []).reduce(
         (total, item) => total + Number(item.total || 0),
         0,
       );
-      const answer = window.prompt(
-        `Очистить все бланки медцентра «${centerName}»?\n\n` +
+      return runBlanksClear({
+        path: "/blanks/clear",
+        question:
+          `Очистить все бланки медцентра «${centerName}»?\n\n` +
           `Будут удалены партии (${batchesCount}) и номера (${formsCount}) вместе с историей выдачи. ` +
-          "Уже напечатанные документы останутся. Нумерация справок ЛМК не меняется. Вернуть удалённое нельзя.\n\n" +
-          `Чтобы подтвердить, введите слово ${BLANKS_CLEAR_CONFIRM_WORD}`,
-        "",
-      );
-      if (answer === null) return;
-      if (answer.trim().toUpperCase() !== BLANKS_CLEAR_CONFIRM_WORD) {
-        window.showToast?.(`Очистка отменена: слово ${BLANKS_CLEAR_CONFIRM_WORD} не введено`);
-        return;
-      }
-
-      data.blanksClearing = true;
-      window.renderApp?.();
-      try {
-        const centerId = await window.resolveWorkspaceCenterId?.();
-        const result = await window.apiRequest("/blanks/clear", {
-          method: "POST",
-          body: JSON.stringify({ center_id: Number(centerId) }),
-        });
-        window.appState.blanksFormOpen = false;
-        window.appState.blanksHistorySearch = "";
-        resetFormsPage();
-        window.persistDemoState?.();
-        window.showToast?.(
+          "Уже напечатанные документы останутся. Нумерация справок ЛМК не меняется. Вернуть удалённое нельзя.",
+        doneMessage: (result) =>
           `Бланки очищены: удалено партий ${Number(result?.batches_deleted || 0)}, номеров ${Number(result?.forms_deleted || 0)}`,
-        );
-      } catch (error) {
-        window.showToast?.(
-          window.humanizeApiError
-            ? window.humanizeApiError(error, "Не удалось очистить бланки")
-            : String(error?.message || error || "Не удалось очистить бланки"),
-        );
-      } finally {
-        data.blanksClearing = false;
-        await loadBlanksData({ force: true });
-      }
+      });
     });
 
     document.querySelector("[data-blanks-show-info]")?.addEventListener("click", () => {

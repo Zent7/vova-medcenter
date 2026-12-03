@@ -28,6 +28,7 @@ from app.services.blank_forms import (
     BlankRangeOverlapError,
     BlankServiceError,
     clear_center_blanks,
+    clear_free_center_blanks,
     create_auto_number_form,
     create_batch,
     enrich_form_for_read,
@@ -405,6 +406,21 @@ def clear_blanks_endpoint(
     if db.get(Center, payload.center_id) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Медцентр не найден")
     result = clear_center_blanks(db, center_id=payload.center_id, user_id=current_user.id)
+    db.commit()
+    return BlankClearResult(center_id=payload.center_id, **result)
+
+
+@router.post("/clear-free", response_model=BlankClearResult)
+def clear_free_blanks_endpoint(
+    payload: BlankClearRequest,
+    current_user: User = Depends(require_blank_clear_access),
+    db: Session = Depends(get_db),
+) -> BlankClearResult:
+    """Удаляет только свободные номера медцентра; выданные и их история остаются."""
+
+    if db.get(Center, payload.center_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Медцентр не найден")
+    result = clear_free_center_blanks(db, center_id=payload.center_id, user_id=current_user.id)
     db.commit()
     return BlankClearResult(center_id=payload.center_id, **result)
 

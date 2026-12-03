@@ -1234,6 +1234,91 @@ def clear_center_blanks(
     return result
 
 
+def clear_free_center_blanks(
+    db: Session,
+    *,
+    center_id: int,
+    user_id: int | None,
+) -> dict[str, int]:
+    """Удаляет свободные номера медцентра, чтобы завести партии заново.
+
+    В отличие от clear_center_blanks выданные, испорченные и аннулированные
+    номера остаются вместе с историей выдачи и ссылками документов. Свободные
+    номера удаляются из базы, поэтому тот же диапазон можно завести повторно.
+    Пачки и партии, в которых не осталось ни одного номера, удаляются; партия с
+    выданными номерами остаётся и показывает ноль свободных. Освобождённый
+    номер тоже свободный и удаляется вместе с остальными.
+    """
+
+    center_batch_ids = select(BlankBatch.id).where(BlankBatch.center_id == center_id)
+    free_forms = and_(
+        or_(BlankForm.center_id == center_id, BlankForm.batch_id.in_(center_batch_ids)),
+        BlankForm.status == BLANK_STATUS_FREE,
+    )
+    free_form_ids = select(BlankForm.id).where(free_forms)
+
+    free_by_type = {
+        blank_type: int(count or 0)
+        for blank_type, count in db.execute(
+            select(BlankForm.blank_type, func.count(BlankForm.id)).where(free_forms).group_by(BlankForm.blank_type)
+        ).all()
+    }
+
+    # Свободный номер документам не принадлежит, но ссылка могла остаться в
+    # старых данных; без неё внешний ключ не даст удалить номер.
+    detached_generated = db.execute(
+        update(GeneratedDocument)
+        .where(GeneratedDocument.blank_form_id.in_(free_form_ids))
+        .values(blank_form_id=None)
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    detached_client = db.execute(
+        update(ClientDocument)
+        .where(ClientDocument.blank_form_id.in_(free_form_ids))
+        .values(blank_form_id=None)
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    forms_deleted = db.execute(
+        delete(BlankForm).where(free_forms).execution_options(synchronize_session=False)
+    ).rowcount
+
+    db.execute(
+        delete(BlankBatchPart)
+        .where(
+            BlankBatchPart.batch_id.in_(center_batch_ids),
+            ~select(BlankForm.id).where(BlankForm.batch_part_id == BlankBatchPart.id).exists(),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    batches_deleted = db.execute(
+        update(BlankBatch)
+        .where(
+            BlankBatch.center_id == center_id,
+            BlankBatch.deleted_at.is_(None),
+            ~select(BlankForm.id).where(BlankForm.batch_id == BlankBatch.id).exists(),
+        )
+        .values(deleted_at=datetime.utcnow())
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    db.flush()
+
+    result = {
+        "batches_deleted": int(batches_deleted or 0),
+        "forms_deleted": int(forms_deleted or 0),
+        "documents_detached": int(detached_generated or 0) + int(detached_client or 0),
+    }
+    write_audit_log(
+        db,
+        entity_type="center",
+        entity_id=center_id,
+        action="clear_free_blanks",
+        user_id=user_id or 1,
+        center_id=center_id,
+        payload_json={**result, "free_by_type": free_by_type},
+    )
+    return result
+
+
 def issue_next_blank(
     db: Session,
     *,

@@ -30,10 +30,14 @@ from app.models.encounter import Encounter  # noqa: E402
 from app.models.generated_document import GeneratedDocument  # noqa: E402
 from app.models.user import Role, User  # noqa: E402
 from app.services.blank_forms import (  # noqa: E402
+    BlankRangeOverlapError,
     clear_center_blanks,
+    clear_free_center_blanks,
     create_auto_number_form,
     create_batch,
+    list_batch_parts_with_counts,
     list_batches,
+    split_batch_into_parts,
     stats,
 )
 
@@ -202,6 +206,175 @@ class BlankClearTests(unittest.TestCase):
             self.assertEqual(batch.quantity, 5)
             self.assertEqual(auto_form.number_value, 1)
             self.assertEqual(len(list_batches(db, center_id=first.id)), 2)
+
+    def test_clear_free_keeps_issued_numbers_and_their_documents(self):
+        with self.Session() as db:
+            first, second, generated, client_document, issued_number = self._seed(db)
+            issued = db.execute(
+                select(BlankForm).where(BlankForm.center_id == first.id, BlankForm.full_number == issued_number)
+            ).scalar_one()
+
+            result = clear_free_center_blanks(db, center_id=first.id, user_id=None)
+            db.commit()
+
+            # Четыре свободных номера серии 40 и два свободных автономера 086У.
+            self.assertEqual(result, {"batches_deleted": 1, "forms_deleted": 6, "documents_detached": 0})
+            remaining = db.execute(select(BlankForm).where(BlankForm.center_id == first.id)).scalars().all()
+            self.assertEqual([form.id for form in remaining], [issued.id])
+            self.assertEqual(remaining[0].status, BLANK_STATUS_ISSUED)
+
+            # Партия с выданным номером осталась, пустая партия автонумерации удалена.
+            batches = list_batches(db, center_id=first.id)
+            self.assertEqual(len(batches), 1)
+            batch, counts = batches[0]
+            self.assertEqual(batch.series, "40")
+            self.assertEqual(counts, {"free": 0, "issued": 1, "spoiled": 0, "cancelled": 0})
+            self.assertTrue(all(item["free"] == 0 for item in stats(db, center_id=first.id)))
+
+            # Документы по-прежнему ссылаются на выданный номер.
+            db.refresh(generated)
+            db.refresh(client_document)
+            self.assertEqual(generated.blank_form_id, issued.id)
+            self.assertEqual(client_document.blank_form_id, issued.id)
+
+            # Соседний медцентр не затронут.
+            self.assertEqual(len(list_batches(db, center_id=second.id)), 1)
+            self.assertEqual(
+                len(db.execute(select(BlankForm).where(BlankForm.center_id == second.id)).scalars().all()), 5
+            )
+
+            audit = db.execute(select(AuditLog).where(AuditLog.action == "clear_free_blanks")).scalar_one()
+            self.assertEqual(audit.center_id, first.id)
+            self.assertEqual(audit.payload_json["free_by_type"], {BLANK_TYPE_DRIVER_MEDICAL_CERTIFICATE: 6})
+
+    def _seed_split_batch(self, db):
+        """Партия 1–10 первого медцентра, разбитая на пачки 1–5 и 6–10; номер 3 выдан."""
+
+        db.add(BlankType(code=BLANK_TYPE_DRIVER_MEDICAL_CERTIFICATE, name="Водительская", is_active=True))
+        role = Role(code="chairman", name="Председатель")
+        db.add(role)
+        db.flush()
+        db.add(User(id=1, role_id=role.id, login="chairman", password_hash="-", full_name="Председатель"))
+        center = Center(code="first", name="Медцентр 1")
+        db.add(center)
+        db.flush()
+        batch = create_batch(
+            db,
+            blank_type=BLANK_TYPE_DRIVER_MEDICAL_CERTIFICATE,
+            series="40",
+            number_from_input="1",
+            number_to_input="10",
+            received_at=None,
+            comment=None,
+            center_id=center.id,
+            user_id=None,
+        )
+        split_batch_into_parts(db, batch_id=batch.id, pack_size=5, user_id=None)
+        issued = db.execute(
+            select(BlankForm).where(BlankForm.batch_id == batch.id, BlankForm.number_value == 3)
+        ).scalar_one()
+        issued.status = BLANK_STATUS_ISSUED
+        issued.issued_at = datetime.utcnow()
+        db.commit()
+        return center, batch
+
+    def test_clear_free_drops_empty_packs_and_keeps_the_pack_with_issued_numbers(self):
+        with self.Session() as db:
+            center, batch = self._seed_split_batch(db)
+
+            result = clear_free_center_blanks(db, center_id=center.id, user_id=None)
+            db.commit()
+
+            self.assertEqual(result, {"batches_deleted": 0, "forms_deleted": 9, "documents_detached": 0})
+            parts = list_batch_parts_with_counts(db, [batch.id])[batch.id]
+            self.assertEqual(
+                [(part["part_no"], part["free_count"], part["issued_count"]) for part in parts],
+                [(1, 0, 1)],
+            )
+
+    def test_cleared_free_numbers_can_be_entered_again(self):
+        with self.Session() as db:
+            center, _batch = self._seed_split_batch(db)
+            clear_free_center_blanks(db, center_id=center.id, user_id=None)
+            db.commit()
+
+            def enter(number_from, number_to):
+                return create_batch(
+                    db,
+                    blank_type=BLANK_TYPE_DRIVER_MEDICAL_CERTIFICATE,
+                    series="40",
+                    number_from_input=number_from,
+                    number_to_input=number_to,
+                    received_at=None,
+                    comment=None,
+                    center_id=center.id,
+                    user_id=None,
+                )
+
+            # Выданный номер 3 остался, поэтому диапазон с ним не заводится.
+            with self.assertRaises(BlankRangeOverlapError):
+                enter("1", "5")
+            db.rollback()
+
+            self.assertEqual(enter("4", "20").quantity, 17)
+            self.assertEqual(enter("1", "2").quantity, 2)
+            db.commit()
+
+    def test_clear_free_detaches_a_stale_document_link(self):
+        with self.Session() as db:
+            first, _second, generated, _client_document, _issued_number = self._seed(db)
+            free = db.execute(
+                select(BlankForm).where(
+                    BlankForm.center_id == first.id,
+                    BlankForm.series == "40",
+                    BlankForm.status == BLANK_STATUS_FREE,
+                ).limit(1)
+            ).scalar_one()
+            free_number = free.full_number
+            stale = GeneratedDocument(
+                encounter_id=generated.encounter_id,
+                client_id=generated.client_id,
+                template_id=generated.template_id,
+                document_number=free_number,
+                series=free.series,
+                blank_form_id=free.id,
+                blank_number_snapshot=free_number,
+                file_name="stale.docx",
+                file_path="stale.docx",
+            )
+            db.add(stale)
+            db.commit()
+
+            result = clear_free_center_blanks(db, center_id=first.id, user_id=None)
+            db.commit()
+
+            self.assertEqual(result["documents_detached"], 1)
+            db.refresh(stale)
+            self.assertIsNone(stale.blank_form_id)
+            self.assertEqual(stale.blank_number_snapshot, free_number)
+
+    def test_auto_numbering_continues_after_the_highest_kept_number(self):
+        with self.Session() as db:
+            first, *_ = self._seed(db)
+            kept = db.execute(
+                select(BlankForm).where(BlankForm.center_id == first.id, BlankForm.series == "086У", BlankForm.number_value == 1)
+            ).scalar_one()
+            kept.status = BLANK_STATUS_ISSUED
+            db.commit()
+
+            clear_free_center_blanks(db, center_id=first.id, user_id=None)
+            db.commit()
+            auto_form = create_auto_number_form(
+                db,
+                blank_type=BLANK_TYPE_DRIVER_MEDICAL_CERTIFICATE,
+                center_id=first.id,
+                series="086У",
+            )
+            db.commit()
+
+            # Номер 2 не печатался: он был свободным и выдаётся снова.
+            self.assertEqual(auto_form.number_value, 2)
+            self.assertEqual(auto_form.batch_id, kept.batch_id)
 
     def test_only_chairman_may_clear(self):
         user = SimpleNamespace(role=SimpleNamespace(code="chairman"))
