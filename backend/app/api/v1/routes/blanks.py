@@ -52,7 +52,7 @@ from app.services.blank_forms import (
 
 router = APIRouter()
 
-BLANK_CLEAR_ROLE_CODES = ("chairman",)
+BLANK_CLEAR_ROLE_CODES = ("admin",)
 
 
 def _check_center_access(current_user: User, center_id: int | None) -> None:
@@ -392,7 +392,7 @@ def require_blank_clear_access(current_user: User = Depends(get_current_user)) -
     if role_code not in BLANK_CLEAR_ROLE_CODES:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Очищать бланки может только председатель",
+            detail="Очищать бланки может только админ",
         )
     return current_user
 

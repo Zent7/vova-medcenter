@@ -376,12 +376,12 @@ class BlankClearTests(unittest.TestCase):
             self.assertEqual(auto_form.number_value, 2)
             self.assertEqual(auto_form.batch_id, kept.batch_id)
 
-    def test_only_chairman_may_clear(self):
-        user = SimpleNamespace(role=SimpleNamespace(code="chairman"))
+    def test_only_admin_may_clear(self):
+        user = SimpleNamespace(role=SimpleNamespace(code="admin"))
         self.assertIs(require_blank_clear_access(current_user=user), user)
 
         for role in (
-            SimpleNamespace(code="admin"),
+            SimpleNamespace(code="chairman"),
             SimpleNamespace(code="operator"),
             SimpleNamespace(code="doctor"),
             None,

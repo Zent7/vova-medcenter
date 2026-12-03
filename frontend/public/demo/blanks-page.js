@@ -70,9 +70,9 @@
   let blanksSearchTimer = null;
 
   // Очистка удаляет номера медцентра без возможности вернуть, поэтому обе
-  // кнопки очистки доступны только председателю — это же проверяет бэкенд.
+  // кнопки очистки доступны только админу — это же проверяет бэкенд.
   function canClearBlanks() {
-    return window.appState?.auth?.roleCode === "chairman";
+    return window.appState?.auth?.roleCode === "admin";
   }
 
   async function runBlanksClear({ path, question, doneMessage }) {

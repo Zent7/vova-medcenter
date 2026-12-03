@@ -5,7 +5,7 @@ import vm from "node:vm";
 
 const source = readFileSync(new URL("../public/demo/blanks-page.js", import.meta.url), "utf8");
 
-function harness({ roleCode = "chairman", answer = "ОЧИСТИТЬ" } = {}) {
+function harness({ roleCode = "admin", answer = "ОЧИСТИТЬ" } = {}) {
   const buttons = new Map();
   const button = () => ({
     handlers: {},
@@ -47,12 +47,12 @@ function harness({ roleCode = "chairman", answer = "ОЧИСТИТЬ" } = {}) {
   return { window, buttons, calls, messages, prompts };
 }
 
-test("the chairman sees «Очистить свободные» next to «Очистить бланки», other roles see neither", () => {
-  const chairman = harness().window.renderBlanksPage();
-  assert.match(chairman, /data-blanks-clear-free[^>]*>Очистить свободные</);
-  assert.match(chairman, /data-blanks-clear [^>]*>Очистить бланки</);
+test("the admin sees «Очистить свободные» next to «Очистить бланки», other roles see neither", () => {
+  const admin = harness().window.renderBlanksPage();
+  assert.match(admin, /data-blanks-clear-free[^>]*>Очистить свободные</);
+  assert.match(admin, /data-blanks-clear [^>]*>Очистить бланки</);
 
-  for (const roleCode of ["admin", "operator", "doctor"]) {
+  for (const roleCode of ["chairman", "operator", "doctor"]) {
     const html = harness({ roleCode }).window.renderBlanksPage();
     assert.doesNotMatch(html, /data-blanks-clear/, roleCode);
   }

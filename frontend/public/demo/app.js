@@ -477,7 +477,7 @@ function canAccessServiceWorkspace() {
   return ["admin", "chairman"].includes(appState.auth.roleCode);
 }
 
-// «Бланки» открыты врачу. Очистку раздела оставили председателю (canClearBlanks в blanks-page.js),
+// «Бланки» открыты врачу. Очистка раздела только у админа (canClearBlanks в blanks-page.js),
 // сервер проверяет то же, см. require_blank_clear_access.
 function canAccessBlanksWorkspace() {
   return ["admin", "chairman", "doctor"].includes(appState.auth.roleCode);
