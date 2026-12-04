@@ -27,8 +27,9 @@ from app.services.work_schedule import AUDIT_ENTITY, audit_schedule_change, rate
 
 router = APIRouter()
 
-STAFF_ROLE_CODES = ("chairman", "doctor", "admin", "operator")
-ASSIGNABLE_ROLE_CODES = ("doctor", "admin", "operator")
+# Врач и оператор — одна роль «Сотрудник» (employee); председатель встроенный, его не назначают.
+STAFF_ROLE_CODES = ("chairman", "employee", "admin")
+ASSIGNABLE_ROLE_CODES = ("employee", "admin")
 
 
 def resolve_work_centers(db: Session, center_ids: list[int]) -> list[Center]:

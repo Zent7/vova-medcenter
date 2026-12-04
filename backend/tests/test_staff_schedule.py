@@ -37,7 +37,7 @@ def staff_payload(**overrides) -> dict:
         "login": "new",
         "password": "temp12345",
         "full_name": "Новый сотрудник",
-        "role_code": "doctor",
+        "role_code": "employee",
         "center_ids": [1],
     }
     values.update(overrides)
@@ -59,7 +59,7 @@ class StaffScheduleTests(unittest.TestCase):
             center_a = Center(code="center-a", name="Первый центр")
             center_b = Center(code="center-b", name="Второй центр")
             db.add_all([center_a, center_b])
-            roles = {code: Role(code=code, name=code) for code in ("admin", "doctor")}
+            roles = {code: Role(code=code, name=code) for code in ("admin", "employee")}
             db.add_all(roles.values())
             db.flush()
             self.center_a, self.center_b = center_a.id, center_b.id

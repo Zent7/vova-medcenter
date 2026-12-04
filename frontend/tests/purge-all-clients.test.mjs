@@ -78,7 +78,7 @@ function purgeHarness({ answer = "УДАЛИТЬ ВСЕХ", failPost = false } =
 
 test("only the admin sees «Удалить всех клиентов» on the client import page", () => {
   assert.match(renderImportPage("admin"), /id="purgeAllClientsButton"[^>]*>Удалить всех клиентов</);
-  for (const roleCode of ["chairman", "operator", "doctor"]) {
+  for (const roleCode of ["chairman", "employee"]) {
     assert.doesNotMatch(renderImportPage(roleCode), /purgeAllClientsButton/, roleCode);
   }
 });

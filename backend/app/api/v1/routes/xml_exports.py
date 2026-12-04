@@ -35,7 +35,7 @@ def require_xml_export_access(current_user: User = Depends(get_current_user)) ->
     return current_user
 
 
-# Раздел «XML» открывают председатель и админ; врачу и оператору он не нужен. Проверка
+# Раздел «XML» открывают председатель и админ; сотруднику он не нужен. Проверка
 # висит на всём роутере, чтобы новый маршрут выгрузок не остался открытым.
 router = APIRouter(dependencies=[Depends(require_xml_export_access)])
 

@@ -35,8 +35,8 @@ class PrintAgentsAdminTests(unittest.TestCase):
         self.Session = sessionmaker(bind=self.engine)
         with self.Session() as db:
             admin_role = Role(code="admin", name="Администратор")
-            operator_role = Role(code="operator", name="Оператор")
-            db.add_all([admin_role, operator_role])
+            employee_role = Role(code="employee", name="Сотрудник")
+            db.add_all([admin_role, employee_role])
             db.flush()
             center = Center(code="center-a", name="Медцентр 1")
             db.add(center)
@@ -48,26 +48,26 @@ class PrintAgentsAdminTests(unittest.TestCase):
                 full_name="Админ",
                 center_id=center.id,
             )
-            operator = User(
-                role_id=operator_role.id,
+            employee = User(
+                role_id=employee_role.id,
                 login="op",
                 password_hash=hash_password("x"),
-                full_name="Оператор",
+                full_name="Сотрудник",
                 center_id=center.id,
             )
-            db.add_all([admin, operator])
+            db.add_all([admin, employee])
             db.commit()
             self.center_id = center.id
             self.admin_id = admin.id
-            self.operator_id = operator.id
+            self.employee_id = employee.id
 
     def test_only_admin_passes_the_guard(self):
         with self.Session() as db:
             admin = db.get(User, self.admin_id)
             self.assertIs(require_admin(admin), admin)
-            operator = db.get(User, self.operator_id)
+            employee = db.get(User, self.employee_id)
             with self.assertRaises(HTTPException) as caught:
-                require_admin(operator)
+                require_admin(employee)
             self.assertEqual(caught.exception.status_code, 403)
 
     def test_create_returns_token_once_and_stores_only_its_hash(self):

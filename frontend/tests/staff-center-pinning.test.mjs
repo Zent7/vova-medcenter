@@ -43,17 +43,17 @@ function centerScope(auth, centerFilter = CENTERS[0]) {
 }
 
 test("сотрудник с одним центром работает в нём, что бы ни было выбрано раньше", () => {
-  const scope = centerScope({ accessToken: "t", roleCode: "operator", centerName: CENTERS[1], centerNames: [CENTERS[1]] }, CENTERS[0]);
+  const scope = centerScope({ accessToken: "t", roleCode: "employee", centerName: CENTERS[1], centerNames: [CENTERS[1]] }, CENTERS[0]);
   assert.deepEqual(scope, { allowed: [CENTERS[1]], pinned: CENTERS[1], current: CENTERS[1] });
 });
 
 test("сотрудник без списка центров (ответ старого сервера) закреплён за основным", () => {
-  const scope = centerScope({ accessToken: "t", roleCode: "operator", centerName: CENTERS[1] }, CENTERS[0]);
+  const scope = centerScope({ accessToken: "t", roleCode: "employee", centerName: CENTERS[1] }, CENTERS[0]);
   assert.deepEqual(scope, { allowed: [CENTERS[1]], pinned: CENTERS[1], current: CENTERS[1] });
 });
 
 test("сотрудник с несколькими центрами переключается между ними и не заперт", () => {
-  const auth = { accessToken: "t", roleCode: "doctor", centerName: CENTERS[1], centerNames: [CENTERS[1], CENTERS[2]] };
+  const auth = { accessToken: "t", roleCode: "employee", centerName: CENTERS[1], centerNames: [CENTERS[1], CENTERS[2]] };
 
   assert.deepEqual(centerScope(auth, CENTERS[2]), {
     allowed: [CENTERS[1], CENTERS[2]],
@@ -63,7 +63,7 @@ test("сотрудник с несколькими центрами перекл
 });
 
 test("выбранный раньше чужой центр заменяется основным", () => {
-  const auth = { accessToken: "t", roleCode: "doctor", centerName: CENTERS[1], centerNames: [CENTERS[1], CENTERS[2]] };
+  const auth = { accessToken: "t", roleCode: "employee", centerName: CENTERS[1], centerNames: [CENTERS[1], CENTERS[2]] };
 
   assert.equal(centerScope(auth, CENTERS[0]).current, CENTERS[1]);
   assert.equal(centerScope(auth, "чужое название").current, CENTERS[1]);
@@ -72,7 +72,7 @@ test("выбранный раньше чужой центр заменяется
 test("повторы и неизвестные интерфейсу центры из списка отбрасываются", () => {
   const scope = centerScope({
     accessToken: "t",
-    roleCode: "doctor",
+    roleCode: "employee",
     centerName: CENTERS[2],
     centerNames: [CENTERS[2], CENTERS[0], CENTERS[2], "Неизвестный центр"],
   });
@@ -89,7 +89,7 @@ test("админ не ограничен: выбор переключателя 
 test("гость и сотрудник с неизвестными интерфейсу центрами не ограничены", () => {
   assert.deepEqual(centerScope({}, CENTERS[1]), { allowed: [], pinned: "", current: CENTERS[1] });
   assert.deepEqual(
-    centerScope({ accessToken: "t", roleCode: "doctor", centerName: "Неизвестный центр", centerNames: ["Неизвестный центр"] }, CENTERS[1]),
+    centerScope({ accessToken: "t", roleCode: "employee", centerName: "Неизвестный центр", centerNames: ["Неизвестный центр"] }, CENTERS[1]),
     { allowed: [], pinned: "", current: CENTERS[1] },
   );
   assert.equal(centerScope({}, "чужое название").current, CENTERS[0]);
@@ -125,9 +125,9 @@ function loginWith(response, { centerFilter = CENTERS[0] } = {}) {
 test("вход сотрудника с одним центром переводит программу в него без лишнего тоста", async () => {
   const { appState, switched, login } = loginWith({
     access_token: "t",
-    user_name: "Оператор",
-    role_code: "operator",
-    role_name: "Оператор",
+    user_name: "Сотрудник",
+    role_code: "employee",
+    role_name: "Сотрудник",
     center_id: 2,
     center_name: CENTERS[2],
     all_centers: false,
@@ -144,7 +144,7 @@ test("вход сотрудника с одним центром перевод�
 test("вход сотрудника в центре, где вкладка уже открыта, ничего не сбрасывает", async () => {
   const { switched, login } = loginWith({
     access_token: "t",
-    role_code: "operator",
+    role_code: "employee",
     center_name: CENTERS[0],
     all_centers: false,
     centers: [{ id: 1, name: CENTERS[0] }],
@@ -157,7 +157,7 @@ test("вход сотрудника в центре, где вкладка уж�
 test("вход сотрудника с несколькими центрами оставляет открытый, если он доступен", async () => {
   const response = {
     access_token: "t",
-    role_code: "doctor",
+    role_code: "employee",
     center_name: CENTERS[1],
     all_centers: false,
     centers: [

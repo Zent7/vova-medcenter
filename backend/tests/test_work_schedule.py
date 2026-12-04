@@ -2,8 +2,8 @@
 
 У каждого медцентра свой график сотрудника: шаблон, время смены и первая смена цикла. Сотрудник с
 двумя медцентрами появляется в таблице каждого из них. Если в один день он стоит сменой в двух
-медцентрах, оба дня помечаются как пересечение. Таблица открыта админу, врачу и оператору; ставки,
-суммы и правки — только админу. Врач и оператор видят в статистике только свои часы своего медцентра.
+медцентрах, оба дня помечаются как пересечение. Таблица открыта админу и сотруднику; ставки,
+суммы и правки — только админу. Сотрудник видит в статистике только свои часы своего медцентра.
 """
 
 from datetime import date, datetime, time, timedelta, timezone
@@ -35,7 +35,7 @@ from app.services import work_schedule as service  # noqa: E402
 from app.services import work_status  # noqa: E402
 
 
-ROLE_CODES = ("admin", "operator", "doctor", "chairman", "guest")
+ROLE_CODES = ("admin", "employee", "chairman", "guest")
 SHIFT_START = time(8, 0)
 SHIFT_END = time(20, 0)
 
@@ -110,13 +110,13 @@ class WorkScheduleTests(unittest.TestCase):
             db.flush()
             make_user(db, roles, "admin", "admin", "Админ")
             make_user(db, roles, "guest", "guest", "Гость", center=center_a)
-            anna = make_user(db, roles, "operator", "anna", "Анна", center=center_a, rate="300")
+            anna = make_user(db, roles, "employee", "anna", "Анна", center=center_a, rate="300")
             add_schedule(anna, center_a, "4/4", anchor=date(2026, 11, 1))
-            boris = make_user(db, roles, "doctor", "boris", "Борис", center=center_a)
+            boris = make_user(db, roles, "employee", "boris", "Борис", center=center_a)
             add_schedule(boris, center_a, "2/2", anchor=date(2026, 11, 1))
-            make_user(db, roles, "doctor", "viktor", "Виктор", center=center_b)
+            make_user(db, roles, "employee", "viktor", "Виктор", center=center_b)
             make_user(db, roles, "chairman", "chair", "Председатель", center=center_a)
-            make_user(db, roles, "operator", "olga", "Ольга", center=center_a)
+            make_user(db, roles, "employee", "olga", "Ольга", center=center_a)
             db.commit()
 
     def tearDown(self):
@@ -593,7 +593,7 @@ class AccessTests(WorkScheduleTests):
     def test_table_lists_the_center_staff_in_role_order(self):
         with self.Session() as db:
             grid = self._grid(db, "admin", "center-a")
-            self.assertEqual([row.full_name for row in grid.rows], ["Анна", "Ольга", "Борис", "Председатель"])
+            self.assertEqual([row.full_name for row in grid.rows], ["Анна", "Борис", "Ольга", "Председатель"])
             self.assertTrue(grid.can_edit)
             self.assertEqual((grid.center.name, grid.center.color), ("Мед-Авто", service.CENTER_PALETTE[0]))
             self.assertEqual([row.full_name for row in self._grid(db, "admin", "center-b").rows], ["Виктор"])
@@ -604,7 +604,7 @@ class AccessTests(WorkScheduleTests):
             self.assertEqual([item.name for item in grid.centers], ["Мед-Авто", "Медилэнд", "Здравница"])
             self.assertEqual((grid.center.name, grid.rows), ("Здравница", []))
 
-    def test_doctor_and_operator_see_only_own_centers_without_rates(self):
+    def test_employee_sees_only_own_centers_without_rates(self):
         with self.Session() as db:
             grid = self._grid(db, "anna", None)
             self.assertEqual([item.name for item in grid.centers], ["Мед-Авто"])
@@ -615,7 +615,7 @@ class AccessTests(WorkScheduleTests):
                 self._grid(db, "anna", "center-b")
             self.assertEqual(caught.exception.status_code, 403)
 
-    def test_doctor_and_operator_get_only_their_own_hours_without_money(self):
+    def test_employee_gets_only_own_hours_without_money(self):
         with self.Session() as db:
             center_a = self._center(db, "center-a")
             service.generate_month(db, center_a, 2026, 11)
@@ -650,8 +650,9 @@ class AccessTests(WorkScheduleTests):
             self.assertEqual(rows["Анна"].hourly_rate, 300.0)
             self.assertIsNone(rows["Борис"].hourly_rate)
 
-    def test_viewers_are_admin_operator_and_doctor_only(self):
+    def test_viewers_are_admin_and_employee_only(self):
         with self.Session() as db:
+            self.assertEqual(routes.require_schedule_viewer(current_user=self._user(db, "admin")).login, "admin")
             self.assertEqual(routes.require_schedule_viewer(current_user=self._user(db, "anna")).login, "anna")
             with self.assertRaises(HTTPException) as caught:
                 routes.require_schedule_viewer(current_user=self._user(db, "chair"))

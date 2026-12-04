@@ -47,7 +47,7 @@ function agent(overrides = {}) {
 
 test("страница и пункт меню доступны только админу", () => {
   assert.equal(loadAgents("admin").canManagePrintAgents(), true);
-  assert.equal(loadAgents("operator").canManagePrintAgents(), false);
+  assert.equal(loadAgents("employee").canManagePrintAgents(), false);
   assert.equal(loadAgents("chairman").canManagePrintAgents(), false);
 });
 

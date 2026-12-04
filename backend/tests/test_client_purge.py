@@ -269,7 +269,7 @@ class ClientPurgeTests(unittest.TestCase):
         admin = SimpleNamespace(role=SimpleNamespace(code="admin"))
         self.assertIs(require_client_purge_access(current_user=admin), admin)
 
-        for role in (SimpleNamespace(code="chairman"), SimpleNamespace(code="operator"), SimpleNamespace(code="doctor"), None):
+        for role in (SimpleNamespace(code="chairman"), SimpleNamespace(code="employee"), None):
             with self.assertRaises(HTTPException) as error:
                 require_client_purge_access(current_user=SimpleNamespace(role=role))
             self.assertEqual(error.exception.status_code, 403)

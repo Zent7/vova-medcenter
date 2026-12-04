@@ -73,10 +73,10 @@ return {
   );
 }
 
-const SINGLE = { accessToken: "t", roleCode: "operator", centerName: CENTERS[1], centerNames: [CENTERS[1]] };
-const MULTI = { accessToken: "t", roleCode: "operator", centerName: CENTERS[0], centerNames: [CENTERS[0], CENTERS[1]] };
+const SINGLE = { accessToken: "t", roleCode: "employee", centerName: CENTERS[1], centerNames: [CENTERS[1]] };
+const MULTI = { accessToken: "t", roleCode: "employee", centerName: CENTERS[0], centerNames: [CENTERS[0], CENTERS[1]] };
 const ADMIN = { accessToken: "t", roleCode: "admin", allCenters: true };
-const SINGLE_ZDRAV = { accessToken: "t", roleCode: "operator", centerName: "ПЕРВАЯ ЗДРАВНИЦА", centerNames: ["ПЕРВАЯ ЗДРАВНИЦА"] };
+const SINGLE_ZDRAV = { accessToken: "t", roleCode: "employee", centerName: "ПЕРВАЯ ЗДРАВНИЦА", centerNames: ["ПЕРВАЯ ЗДРАВНИЦА"] };
 
 test("база клиентов сотрудника с несколькими центрами — базы всех его центров", () => {
   assert.deepEqual(scope(MULTI, { centerFilter: CENTERS[1] }).base(), [CENTERS[0], CENTERS[1]]);
@@ -154,8 +154,8 @@ test("у сотрудника с одним центром остаётся од
 
 test("у сотрудника Медилэнда есть и договор Мед-Авто, у сотрудника Мед-Авто по-прежнему одна кнопка", () => {
   const names = ["Мед-Авто", "Медилэнд", "ПЕРВАЯ ЗДРАВНИЦА"];
-  const medilend = { accessToken: "t", roleCode: "operator", centerName: "Медилэнд", centerNames: ["Медилэнд"] };
-  const medAvto = { accessToken: "t", roleCode: "operator", centerName: "Мед-Авто", centerNames: ["Мед-Авто"] };
+  const medilend = { accessToken: "t", roleCode: "employee", centerName: "Медилэнд", centerNames: ["Медилэнд"] };
+  const medAvto = { accessToken: "t", roleCode: "employee", centerName: "Мед-Авто", centerNames: ["Мед-Авто"] };
   assert.deepEqual(scope(medilend, { workspaceNames: names }).contract(), ["Медилэнд", "Мед-Авто"]);
   assert.deepEqual(scope(medAvto, { workspaceNames: names }).contract(), []);
 

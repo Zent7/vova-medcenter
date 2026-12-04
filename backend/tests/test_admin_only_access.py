@@ -1,10 +1,13 @@
-"""Учетные записи сотрудников и отчеты доступны только админу, касса — админу и оператору.
+"""Учетные записи сотрудников и отчеты доступны только админу, касса — админу и сотруднику.
 
 Председатель заходит в программу постоянно, но ни добавлять пользователей, ни видеть
 отчеты и кассу он не должен. Тесты проверяют и саму проверку роли, и то, что ею
 закрыты все маршруты разделов: без этого новый маршрут остался бы открытым.
 
-XML-выгрузки открыты админу и председателю, врачу и оператору — нет.
+XML-выгрузки открыты админу и председателю, сотруднику — нет.
+
+Врач и оператор теперь одна роль «Сотрудник» (employee) с правами обеих: роли doctor и operator
+больше не назначаются.
 """
 
 from pathlib import Path
@@ -42,7 +45,7 @@ def _dependency_calls(dependant) -> set:
 
 
 class AdminOnlyAccessTests(unittest.TestCase):
-    ROLE_CODES = ("chairman", "admin", "doctor", "operator")
+    ROLE_CODES = ("chairman", "admin", "employee")
 
     def setUp(self):
         self.engine = create_engine("sqlite:///:memory:")
@@ -74,7 +77,7 @@ class AdminOnlyAccessTests(unittest.TestCase):
     def test_only_admin_passes_the_admin_check(self):
         with self.Session() as db:
             self.assertEqual(auth_routes.require_admin(current_user=self._user(db, "admin")).login, "admin")
-            for login in ("chairman", "doctor", "operator"):
+            for login in ("chairman", "employee"):
                 with self.assertRaises(HTTPException) as raised:
                     auth_routes.require_admin(current_user=self._user(db, login))
                 self.assertEqual(raised.exception.status_code, 403, login)
@@ -91,7 +94,7 @@ class AdminOnlyAccessTests(unittest.TestCase):
                 )
 
     def test_audit_log_is_closed_to_everyone_but_admin(self):
-        # В журнале ставки и правки графика сотрудников: врач и оператор его не читают.
+        # В журнале ставки и правки графика сотрудников: сотрудник его не читает.
         routes = [route for route in audit_logs_routes.router.routes if isinstance(route, APIRoute)]
         self.assertTrue(routes)
         for route in routes:
@@ -101,12 +104,12 @@ class AdminOnlyAccessTests(unittest.TestCase):
                 f"{sorted(route.methods)} {route.path} открыт не только админу",
             )
 
-    def test_cash_is_open_to_admin_and_operator_only(self):
+    def test_cash_is_open_to_admin_and_employee_only(self):
         with self.Session() as db:
-            for login in ("admin", "operator"):
+            for login in ("admin", "employee"):
                 user = self._user(db, login)
                 self.assertEqual(payments_routes.require_cash_access(current_user=user).login, login)
-            for login in ("chairman", "doctor"):
+            for login in ("chairman",):
                 with self.assertRaises(HTTPException) as raised:
                     payments_routes.require_cash_access(current_user=self._user(db, login))
                 self.assertEqual(raised.exception.status_code, 403, login)
@@ -114,43 +117,48 @@ class AdminOnlyAccessTests(unittest.TestCase):
         routes = [route for route in payments_routes.router.routes if isinstance(route, APIRoute)]
         self.assertEqual(sorted(route.path for route in routes), ["", "/cash-report"])
         for route in routes:
-            # Кассовый отчет — админу и оператору, сырой список платежей — только админу.
+            # Кассовый отчет — админу и сотруднику, сырой список платежей — только админу.
             guard = payments_routes.require_cash_access if route.path == "/cash-report" else auth_routes.require_admin
             self.assertIn(guard, _dependency_calls(route.dependant), f"{sorted(route.methods)} {route.path}")
 
-    def test_operator_sees_cash_only_of_own_centers(self):
+    def test_employee_sees_cash_only_of_own_centers(self):
         with self.Session() as db:
             main = Center(code="center-a", name="Центр А")
             extra = Center(code="center-b", name="Центр Б")
             foreign = Center(code="center-c", name="Центр В")
             db.add_all([main, extra, foreign])
             db.flush()
-            operator = self._user(db, "operator")
-            operator.center = main
-            operator.extra_centers = [extra]
+            employee = self._user(db, "employee")
+            employee.center = main
+            employee.extra_centers = [extra]
             db.flush()
             admin = self._user(db, "admin")
 
-            self.assertEqual(payments_routes._cash_center_id(operator, None), main.id)
-            self.assertEqual(payments_routes._cash_center_id(operator, extra.id), extra.id)
+            self.assertEqual(payments_routes._cash_center_id(employee, None), main.id)
+            self.assertEqual(payments_routes._cash_center_id(employee, extra.id), extra.id)
             with self.assertRaises(HTTPException) as raised:
-                payments_routes._cash_center_id(operator, foreign.id)
+                payments_routes._cash_center_id(employee, foreign.id)
             self.assertEqual(raised.exception.status_code, 403)
 
             self.assertIsNone(payments_routes._cash_center_id(admin, None))
             self.assertEqual(payments_routes._cash_center_id(admin, foreign.id), foreign.id)
 
             # Сотруднику без медцентра касса не открывается, даже если центр не назван.
+            without_center = User(
+                role_id=employee.role_id, login="no-center", password_hash="x", full_name="Без центра", is_active=True
+            )
+            db.add(without_center)
+            db.flush()
             with self.assertRaises(HTTPException) as raised:
-                payments_routes._cash_center_id(self._user(db, "doctor"), None)
+                payments_routes._cash_center_id(without_center, None)
             self.assertEqual(raised.exception.status_code, 403)
 
-    def test_xml_exports_are_closed_to_doctor_and_operator(self):
+    def test_xml_exports_are_closed_to_employee(self):
         with self.Session() as db:
             for login in ("admin", "chairman"):
                 user = self._user(db, login)
                 self.assertEqual(xml_exports_routes.require_xml_export_access(current_user=user).login, login)
-            for login in ("doctor", "operator"):
+            for login in ("employee",):
                 with self.assertRaises(HTTPException) as raised:
                     xml_exports_routes.require_xml_export_access(current_user=self._user(db, login))
                 self.assertEqual(raised.exception.status_code, 403, login)
@@ -170,7 +178,7 @@ class AdminOnlyAccessTests(unittest.TestCase):
             db.add(center)
             db.flush()
             payload = StaffUserCreate(
-                login="new", password="temp12345", full_name="Новый", role_code="doctor", center_id=center.id
+                login="new", password="temp12345", full_name="Новый", role_code="employee", center_id=center.id
             )
             admin = self._user(db, "admin")
             created = staff_routes.create_staff(payload=payload, background_tasks=BackgroundTasks(), current_user=admin, db=db)
@@ -183,6 +191,31 @@ class AdminOnlyAccessTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as raised:
                     staff_routes.delete_staff_user(user_id=protected.id, current_user=admin, db=db)
                 self.assertEqual(raised.exception.status_code, 400)
+
+
+    def test_only_employee_and_admin_are_offered_and_listed_first_employee(self):
+        with self.Session() as db:
+            roles = staff_routes.list_staff_roles(_=self._user(db, "admin"), db=db)
+            self.assertEqual([role.code for role in roles], ["employee", "admin"])
+
+    def test_former_doctor_and_operator_roles_cannot_be_assigned(self):
+        with self.Session() as db:
+            # Даже если в базе остались строки прежних ролей, учетку с ними не создать.
+            db.add_all([Role(code="doctor", name="Врач"), Role(code="operator", name="Оператор")])
+            center = Center(code="center-a", name="Центр")
+            db.add(center)
+            db.flush()
+            admin = self._user(db, "admin")
+            for role_code in ("doctor", "operator", "chairman"):
+                payload = StaffUserCreate(
+                    login=f"new-{role_code}", password="temp12345", full_name="Новый", role_code=role_code, center_id=center.id
+                )
+                with self.assertRaises(HTTPException) as raised:
+                    staff_routes.create_staff(
+                        payload=payload, background_tasks=BackgroundTasks(), current_user=admin, db=db
+                    )
+                self.assertEqual(raised.exception.status_code, 400, role_code)
+                self.assertEqual(raised.exception.detail, "Недопустимая роль сотрудника", role_code)
 
 
 if __name__ == "__main__":

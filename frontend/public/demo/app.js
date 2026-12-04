@@ -456,22 +456,25 @@ function canManageEmployeeWorkspace() {
   return appState.auth.roleCode === "admin";
 }
 
-// График работы: таблицу видят админ, врач и оператор; правит, считает статистику и ставки только админ.
+// Врач и оператор работают под одной ролью «Сотрудник» (employee) с правами обеих: бланки,
+// касса своих медцентров и график работы.
+
+// График работы: таблицу видят админ и сотрудник; правит, считает статистику и ставки только админ.
 // Пускает в таблицу сервер по тем же ролям (VIEWER_ROLE_CODES в work_schedule.py).
 function canViewWorkSchedule() {
-  return ["admin", "operator", "doctor"].includes(appState.auth.roleCode);
+  return ["admin", "employee"].includes(appState.auth.roleCode);
 }
 
 function canAccessReportsWorkspace() {
   return appState.auth.roleCode === "admin";
 }
 
-// Оператор видит кассу только своих медцентров: сервер отдает ему только их (см. _cash_center_id).
+// Сотрудник видит кассу только своих медцентров: сервер отдает ему только их (см. _cash_center_id).
 function canAccessCashWorkspace() {
-  return ["admin", "operator"].includes(appState.auth.roleCode);
+  return ["admin", "employee"].includes(appState.auth.roleCode);
 }
 
-// «Шаблоны» и «XML» — служебные разделы: врач и оператор их не открывают. Файлы шаблонов
+// «Шаблоны» и «XML» — служебные разделы: сотрудник их не открывает. Файлы шаблонов
 // и XML-выгрузки сервер закрывает по той же паре ролей.
 const SERVICE_WORKSPACE_PAGES = ["templates", "xml"];
 
@@ -479,10 +482,10 @@ function canAccessServiceWorkspace() {
   return ["admin", "chairman"].includes(appState.auth.roleCode);
 }
 
-// «Бланки» открыты врачу. Очистка раздела только у админа (canClearBlanks в blanks-page.js),
+// «Бланки» открыты сотруднику. Очистка раздела только у админа (canClearBlanks в blanks-page.js),
 // сервер проверяет то же, см. require_blank_clear_access.
 function canAccessBlanksWorkspace() {
-  return ["admin", "chairman", "doctor"].includes(appState.auth.roleCode);
+  return ["admin", "chairman", "employee"].includes(appState.auth.roleCode);
 }
 
 // Удаление всех клиентов необратимо, поэтому кнопка есть только у админа;
@@ -6592,7 +6595,7 @@ function renderNav() {
         resetDashboardClientSelection();
       }
       if (page === "cash" && !canAccessCashWorkspace()) {
-        showToast("Касса доступна админу и оператору");
+        showToast("Касса доступна админу и сотруднику");
         return;
       }
       if (page === "cash") {
@@ -7836,7 +7839,7 @@ function renderEmployeePage() {
         <div class="summary-card">
           <div class="summary-card__label">Распределение ролей</div>
           <div class="summary-card__value">Только админ</div>
-          <div class="summary-card__meta">Учетные записи и отчеты доступны только админу, касса — админу и оператору</div>
+          <div class="summary-card__meta">Учетные записи и отчеты доступны только админу, касса — админу и сотруднику</div>
         </div>
       </div>
 

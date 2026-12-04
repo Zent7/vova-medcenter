@@ -29,7 +29,7 @@ class LogoutAllSessionsTests(unittest.TestCase):
         with self.Session() as db:
             roles = {
                 code: Role(code=code, name=code)
-                for code in ("chairman", "admin", "doctor")
+                for code in ("chairman", "admin", "employee")
             }
             db.add_all(roles.values())
             db.flush()
@@ -41,7 +41,7 @@ class LogoutAllSessionsTests(unittest.TestCase):
                     full_name=f"Сотрудник {code}",
                     is_active=True,
                 )
-                for code in ("chairman", "admin", "doctor")
+                for code in ("chairman", "admin", "employee")
             )
             db.commit()
 
@@ -58,22 +58,22 @@ class LogoutAllSessionsTests(unittest.TestCase):
         return db.execute(select(User).where(User.login == login)).scalar_one()
 
     def test_issued_token_carries_session_epoch_and_authenticates(self):
-        token = self._login("doctor")
+        token = self._login("employee")
         with self.Session() as db:
-            doctor = self._user(db, "doctor")
-            self.assertEqual(token, f"demo-token-{doctor.id}.{doctor.session_epoch}")
+            employee = self._user(db, "employee")
+            self.assertEqual(token, f"demo-token-{employee.id}.{employee.session_epoch}")
             authenticated = auth_routes.get_current_user(authorization=f"Bearer {token}", db=db)
-            self.assertEqual(authenticated.id, doctor.id)
+            self.assertEqual(authenticated.id, employee.id)
 
     def test_repeated_login_keeps_the_previous_token_working(self):
-        first_token = self._login("doctor")
-        second_token = self._login("doctor")
+        first_token = self._login("employee")
+        second_token = self._login("employee")
         self.assertEqual(first_token, second_token)
         with self.Session() as db:
             self.assertIsNotNone(auth_routes.get_current_user(authorization=f"Bearer {first_token}", db=db))
 
     def test_logout_all_ends_every_session_including_the_caller(self):
-        doctor_token = self._login("doctor")
+        employee_token = self._login("employee")
         chairman_token = self._login("chairman")
 
         with self.Session() as db:
@@ -82,18 +82,18 @@ class LogoutAllSessionsTests(unittest.TestCase):
             self.assertEqual(result.ended_sessions, 3)
 
         with self.Session() as db:
-            for token in (doctor_token, chairman_token):
+            for token in (employee_token, chairman_token):
                 with self.assertRaises(HTTPException) as raised:
                     auth_routes.get_current_user(authorization=f"Bearer {token}", db=db)
                 self.assertEqual(raised.exception.status_code, 401)
                 self.assertEqual(raised.exception.detail, auth_routes.SESSION_ENDED_DETAIL)
 
     def test_logout_all_lets_everyone_log_in_again(self):
-        old_token = self._login("doctor")
+        old_token = self._login("employee")
         with self.Session() as db:
             auth_routes.logout_all_sessions(current_user=self._user(db, "chairman"), db=db)
 
-        new_token = self._login("doctor")
+        new_token = self._login("employee")
         self.assertNotEqual(new_token, old_token)
         with self.Session() as db:
             self.assertIsNotNone(auth_routes.get_current_user(authorization=f"Bearer {new_token}", db=db))
@@ -109,9 +109,9 @@ class LogoutAllSessionsTests(unittest.TestCase):
 
     def test_token_without_session_epoch_is_rejected(self):
         with self.Session() as db:
-            doctor = self._user(db, "doctor")
+            employee = self._user(db, "employee")
             with self.assertRaises(HTTPException) as raised:
-                auth_routes.get_current_user(authorization=f"Bearer demo-token-{doctor.id}", db=db)
+                auth_routes.get_current_user(authorization=f"Bearer demo-token-{employee.id}", db=db)
             self.assertEqual(raised.exception.status_code, 401)
             self.assertEqual(raised.exception.detail, auth_routes.SESSION_ENDED_DETAIL)
 
@@ -121,7 +121,7 @@ class LogoutAllSessionsTests(unittest.TestCase):
                 self.assertIsNotNone(auth_routes.require_session_manager(current_user=self._user(db, login)))
 
             with self.assertRaises(HTTPException) as raised:
-                auth_routes.require_session_manager(current_user=self._user(db, "doctor"))
+                auth_routes.require_session_manager(current_user=self._user(db, "employee"))
             self.assertEqual(raised.exception.status_code, 403)
 
 

@@ -121,7 +121,7 @@ test("the admin sees «Очистить свободные» next to «Очис�
   assert.match(admin, /data-blanks-clear-free[^>]*>Очистить свободные</);
   assert.match(admin, /data-blanks-clear [^>]*>Очистить бланки</);
 
-  for (const roleCode of ["chairman", "operator", "doctor"]) {
+  for (const roleCode of ["chairman", "employee"]) {
     const html = harness({ roleCode }).window.renderBlanksPage();
     assert.doesNotMatch(html, /data-blanks-clear/, roleCode);
   }

@@ -54,7 +54,7 @@ class LoginUpgradesLegacyHashTests(unittest.TestCase):
         auth_routes.SessionLocal = self.Session
 
         with self.Session() as db:
-            role = Role(code="doctor", name="doctor")
+            role = Role(code="employee", name="employee")
             db.add(role)
             db.flush()
             db.add_all(

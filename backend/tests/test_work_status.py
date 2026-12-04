@@ -72,20 +72,20 @@ class WorkStatusTests(unittest.TestCase):
         Base.metadata.create_all(self.engine)
         self.Session = sessionmaker(bind=self.engine)
         with self.Session() as db:
-            roles = {code: Role(code=code, name=code) for code in ("operator", "doctor")}
+            roles = {code: Role(code=code, name=code) for code in ("employee",)}
             db.add_all(roles.values())
             db.flush()
             db.add_all(
                 [
                     User(
-                        role_id=roles["operator"].id,
+                        role_id=roles["employee"].id,
                         login="anna",
                         password_hash=hash_password("anna123"),
                         full_name="Анна",
                         is_active=True,
                     ),
                     User(
-                        role_id=roles["doctor"].id,
+                        role_id=roles["employee"].id,
                         login="boris",
                         password_hash=hash_password("boris123"),
                         full_name="Борис",

@@ -5,8 +5,8 @@
 // canViewWorkSchedule.
 // app.js вызывает renderWorkScheduleContent (страница), bindWorkScheduleEvents (после
 // каждой перерисовки), loadWorkSchedule (вход в раздел) и resetWorkSchedule (выход).
-// Таблицу видят админ, врач и оператор; правят график, ставки и суммы — только админ. Врач и оператор
-// смотрят статистику только по своим часам, без ставки и сумм.
+// Таблицу видят админ и сотрудник; правят график, ставки и суммы — только админ. Сотрудник
+// смотрит статистику только по своим часам, без ставки и сумм.
 // Каждый запрос называет медцентр (center_id): сотрудник с двумя медцентрами стоит в таблице каждого.
 
 const WS_WEEKDAYS = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
@@ -275,7 +275,7 @@ function wsWithCenter(path) {
   return query ? `${path}?${query}` : path;
 }
 
-// Ставки и суммы видит только админ. Врач и оператор смотрят статистику своих часов без денег.
+// Ставки и суммы видит только админ. Сотрудник смотрит статистику своих часов без денег.
 function wsCanSeeMoney() {
   return wsIsAdmin();
 }
@@ -284,7 +284,7 @@ function wsCanOpen() {
   return canViewWorkSchedule();
 }
 
-// Статистика открыта и есть о ком ее считать: админу нужен выбранный сотрудник, врачу и оператору — они сами.
+// Статистика открыта и есть о ком ее считать: админу нужен выбранный сотрудник, сотруднику — он сам.
 function wsStatsReady() {
   return wsState.statsOpen && (!wsIsAdmin() || Boolean(wsState.selectedUserId));
 }
@@ -508,7 +508,7 @@ function wsRenderStatsPanel() {
   if (wsState.statsError) {
     return `<div class="ws__stats"><div class="note employee-note employee-note--error">${wsEscape(wsState.statsError)}</div></div>`;
   }
-  // Админ смотрит выбранного сотрудника, врач и оператор — только себя.
+  // Админ смотрит выбранного сотрудника, сотрудник — только себя.
   const userId = admin ? row.user_id : appState.auth.userId;
   const stat = (wsState.stats?.rows || []).find((item) => Number(item.user_id) === Number(userId));
   if (!stat) return `<div class="ws__stats"><div class="empty">Статистики за этот месяц пока нет.</div></div>`;
@@ -615,7 +615,7 @@ function renderWorkScheduleContent() {
     return `
       <section class="card">
         <h3>График работы</h3>
-        <div class="note">Раздел доступен админу, врачу и оператору.</div>
+        <div class="note">Раздел доступен админу и сотруднику.</div>
       </section>`;
   }
   const grid = wsState.grid;
@@ -1073,7 +1073,7 @@ function wsSaveFacts(userId) {
   });
 }
 
-// Отчет без денег (withMoney=false) — для врача и оператора: часы остаются, ставка и суммы уходят.
+// Отчет без денег (withMoney=false) — для сотрудника: часы остаются, ставка и суммы уходят.
 function wsMonthReportHtml(stats, withMoney = wsCanSeeMoney()) {
   const centerName = stats.center?.name ? ` — ${stats.center.name}` : "";
   const title = `График работы${centerName} — ${wsMonthTitle(stats.year, stats.month)}`;

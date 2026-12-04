@@ -239,13 +239,11 @@ test("править день может только админ в режиме
   admin.wsState.month = month;
   assert.equal(admin.wsCanEdit(), false, "без режима «Редактировать» правки нет");
 
-  for (const roleCode of ["operator", "doctor"]) {
-    const other = loadSchedule(roleCode);
-    other.wsState.mode = "edit";
-    other.wsState.year = year;
-    other.wsState.month = month;
-    assert.equal(other.wsCanEdit(), false, roleCode);
-  }
+  const employee = loadSchedule("employee");
+  employee.wsState.mode = "edit";
+  employee.wsState.year = year;
+  employee.wsState.month = month;
+  assert.equal(employee.wsCanEdit(), false, "сотрудник график не правит");
 });
 
 test("первая смена: дата с 1-го числа прошлого месяца по конец открытого, через год и в високосный февраль", () => {
@@ -344,8 +342,8 @@ test("клик по дню чужой строки при выборе перв�
   assert.deepEqual(schedule.calls[0].body, { work_date: schedule.wsDateKey(year, month, 3) });
 });
 
-test("график видят админ, врач и оператор; председатель и без роли — нет", () => {
-  for (const roleCode of ["admin", "operator", "doctor"]) {
+test("график видят админ и сотрудник; председатель и без роли — нет", () => {
+  for (const roleCode of ["admin", "employee"]) {
     assert.equal(loadSchedule(roleCode).wsCanOpen(), true, roleCode);
   }
   for (const roleCode of ["chairman", ""]) {
@@ -374,19 +372,19 @@ function sampleGrid({ year, month }) {
     centers: [center],
     rows: [
       {
-        user_id: 1, full_name: "Анна", role_code: "operator", role_name: "Оператор", is_active: true,
+        user_id: 1, full_name: "Анна", role_code: "employee", role_name: "Сотрудник", is_active: true,
         pattern: "4/4", shift_start: "08:00", shift_end: "20:00", days: [day],
       },
       {
-        user_id: 2, full_name: "Борис", role_code: "doctor", role_name: "Врач", is_active: true,
+        user_id: 2, full_name: "Борис", role_code: "employee", role_name: "Сотрудник", is_active: true,
         pattern: null, shift_start: null, shift_end: null, days: [],
       },
     ],
   };
 }
 
-test("таблица: врач и оператор видят график без правки и без денег; у них есть статистика и отчет", () => {
-  const { wsState, renderWorkScheduleContent } = loadSchedule("doctor", 2);
+test("таблица: сотрудник видит график без правки и без денег; у него есть статистика и отчет", () => {
+  const { wsState, renderWorkScheduleContent } = loadSchedule("employee", 2);
   wsState.grid = sampleGrid(currentMonth());
   const html = renderWorkScheduleContent();
   assert.ok(html.indexOf("Анна") > 0 && html.indexOf("Борис") > html.indexOf("Анна"), "порядок строк сохранен");
@@ -410,7 +408,7 @@ function statsRow({ year, month, userId, name, rate, planHours, factHours, marks
   return {
     user_id: userId,
     full_name: name,
-    role_name: "Врач",
+    role_name: "Сотрудник",
     center_name: "Медцентр А",
     pattern: null,
     shift_start: null,
@@ -423,20 +421,20 @@ function statsRow({ year, month, userId, name, rate, planHours, factHours, marks
   };
 }
 
-test("статистика врача и оператора: только своя строка, без ставки и сумм, без правки факта", () => {
+test("статистика сотрудника: только своя строка, без ставки и сумм, без правки факта", () => {
   const { year, month } = currentMonth();
-  const doctor = loadSchedule("doctor", 2);
-  doctor.wsState.grid = sampleGrid({ year, month });
-  doctor.wsState.year = year;
-  doctor.wsState.month = month;
-  doctor.wsState.statsOpen = true;
-  // Сервер врачу отдает только его строку; ставка и суммы в ней пустые.
-  doctor.wsState.stats = sampleStats({
+  const employee = loadSchedule("employee", 2);
+  employee.wsState.grid = sampleGrid({ year, month });
+  employee.wsState.year = year;
+  employee.wsState.month = month;
+  employee.wsState.statsOpen = true;
+  // Сервер сотруднику отдает только его строку; ставка и суммы в ней пустые.
+  employee.wsState.stats = sampleStats({
     year,
     month,
     rows: [statsRow({ year, month, userId: 2, name: "Борис", rate: null, planHours: 12, factHours: 0.97 })],
   });
-  const html = doctor.renderWorkScheduleContent();
+  const html = employee.renderWorkScheduleContent();
   const panel = html.match(/<div class="ws__stats"[\s\S]*?<\/table>/)?.[0] ?? "";
   assert.match(panel, /Статистика: Борис/);
   assert.match(panel, /План по графику/);
@@ -560,24 +558,24 @@ test("«Списки» переключают статистику: из гра�
   assert.doesNotMatch(html, /class="ws-chart"/);
   assert.match(html, /<table class="ws__summary wst-marks__table">/);
 
-  const doctor = loadSchedule("doctor", 2);
-  doctor.wsState.grid = sampleGrid({ year, month });
-  doctor.wsState.year = year;
-  doctor.wsState.month = month;
-  doctor.wsState.statsOpen = true;
-  doctor.wsState.statsView = "list";
-  doctor.wsState.stats = sampleStats({
+  const employee = loadSchedule("employee", 2);
+  employee.wsState.grid = sampleGrid({ year, month });
+  employee.wsState.year = year;
+  employee.wsState.month = month;
+  employee.wsState.statsOpen = true;
+  employee.wsState.statsView = "list";
+  employee.wsState.stats = sampleStats({
     year,
     month,
     rows: [statsRow({ year, month, userId: 2, name: "Борис", rate: null, planHours: 12, factHours: 0.97 })],
   });
-  const doctorHtml = doctor.renderWorkScheduleContent();
-  // Таблица медцентра врачу видна вся, а статистика — только своя строка: проверяем панель статистики.
-  const doctorPanel = doctorHtml.slice(doctorHtml.indexOf('<div class="ws__stats"'), doctorHtml.indexOf('<div class="ws__footer">'));
-  assert.equal(label(doctorHtml), "График", "врач тоже переключает таблицу");
-  assert.match(doctorPanel, /Статистика: Борис/);
-  assert.doesNotMatch(doctorPanel, /Анна/);
-  assert.doesNotMatch(doctorPanel, /ставк|₽/i, "список врачу без денег");
+  const employeeHtml = employee.renderWorkScheduleContent();
+  // Таблица медцентра сотруднику видна вся, а статистика — только своя строка: проверяем панель статистики.
+  const employeePanel = employeeHtml.slice(employeeHtml.indexOf('<div class="ws__stats"'), employeeHtml.indexOf('<div class="ws__footer">'));
+  assert.equal(label(employeeHtml), "График", "сотрудник тоже переключает таблицу");
+  assert.match(employeePanel, /Статистика: Борис/);
+  assert.doesNotMatch(employeePanel, /Анна/);
+  assert.doesNotMatch(employeePanel, /ставк|₽/i, "список сотруднику без денег");
 });
 
 test("список без отметок: пустое сообщение, таблицы нет", () => {
@@ -640,10 +638,10 @@ test("ручная правка факта в списке: строка пом�
   assert.match(stylesSource, /\.wst-marks__manual \{/);
 });
 
-test("статистику открывают врач и оператор сами; админу без выбранного сотрудника — нет", () => {
-  const doctor = loadSchedule("doctor", 2);
-  doctor.wsState.statsOpen = true;
-  assert.equal(doctor.wsStatsReady(), true);
+test("статистику открывает сотрудник сам; админу без выбранного сотрудника — нет", () => {
+  const employee = loadSchedule("employee", 2);
+  employee.wsState.statsOpen = true;
+  assert.equal(employee.wsStatsReady(), true);
   const admin = loadSchedule("admin");
   admin.wsState.statsOpen = true;
   assert.equal(admin.wsStatsReady(), false, "админу нужен выбранный сотрудник");
@@ -655,21 +653,20 @@ test("статистику открывают врач и оператор са�
 
 test("деньги: ставку и суммы видит только админ", () => {
   assert.equal(loadSchedule("admin").wsCanSeeMoney(), true);
-  assert.equal(loadSchedule("doctor", 2).wsCanSeeMoney(), false);
-  assert.equal(loadSchedule("operator", 3).wsCanSeeMoney(), false);
+  assert.equal(loadSchedule("employee", 2).wsCanSeeMoney(), false);
 });
 
-test("отчет «Сформировать месяц»: врачу и оператору без ставки и сумм, админу — с колонками денег", () => {
+test("отчет «Сформировать месяц»: сотруднику без ставки и сумм, админу — с колонками денег", () => {
   const { year, month } = currentMonth();
   const stats = sampleStats({
     year,
     month,
     rows: [statsRow({ year, month, userId: 2, name: "Борис", rate: null, planHours: 12, factHours: 0.97 })],
   });
-  const doctorReport = loadSchedule("doctor", 2).wsMonthReportHtml(stats);
-  assert.match(doctorReport, /Борис/);
-  assert.doesNotMatch(doctorReport, /Ставка|сумма|₽/i);
-  assert.match(doctorReport, /<td colspan="5">Итого<\/td>/);
+  const employeeReport = loadSchedule("employee", 2).wsMonthReportHtml(stats);
+  assert.match(employeeReport, /Борис/);
+  assert.doesNotMatch(employeeReport, /Ставка|сумма|₽/i);
+  assert.match(employeeReport, /<td colspan="5">Итого<\/td>/);
 
   const adminReport = loadSchedule("admin").wsMonthReportHtml(stats);
   assert.match(adminReport, /Ставка, ₽\/ч/);
@@ -677,7 +674,7 @@ test("отчет «Сформировать месяц»: врачу и опер
   assert.match(adminReport, /<td colspan="6">Итого<\/td>/);
 });
 
-test("печать и статистика в коде: врачу и оператору открыты, правка и деньги — только админу", () => {
+test("печать и статистика в коде: сотруднику открыты, правка и деньги — только админу", () => {
   assert.match(scheduleSource, /async function openWsMonthReport\(\) \{\s*if \(!wsCanOpen\(\)\) return;/);
   assert.match(scheduleSource, /async function loadWorkStats\(\) \{\s*if \(!wsCanOpen\(\)\) return null;/);
   assert.match(scheduleSource, /function wsToggleStats\(\) \{\s*if \(!wsCanOpen\(\)\) return;\s*if \(wsIsAdmin\(\) && !wsState\.selectedUserId\) \{/);

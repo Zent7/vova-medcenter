@@ -359,11 +359,16 @@ TEMPLATE_PHRASES = [
 ]
 
 
+# Врач и оператор работают под одной ролью «Сотрудник» с правами обеих: прежние роли
+# doctor и operator (и еще более старую registrar) слила миграция 20261204_0033.
 STAFF_ROLES = [
     ("chairman", "Председатель", "Управляет доступом и создает учетные записи сотрудников"),
-    ("doctor", "Врач", "Работает с медицинской частью и заключениями"),
+    (
+        "employee",
+        "Сотрудник",
+        "Регистрация и поток пациентов, осмотры и заключения, бланки и касса своих медцентров",
+    ),
     ("admin", "Админ", "Управляет системой и настройками"),
-    ("operator", "Оператор", "Работает с регистрацией и потоком пациентов"),
 ]
 
 
@@ -379,14 +384,6 @@ def _sync_document_templates(db: Session, visit_type_by_code: dict[str, VisitTyp
 
 def _ensure_user_roles_and_staff(db: Session, default_center_id: int | None = None) -> dict[str, Role]:
     role_by_code = {role.code: role for role in db.execute(select(Role)).scalars().all()}
-    registrar_role = role_by_code.get("registrar")
-    operator_role = role_by_code.get("operator")
-    if registrar_role is not None and operator_role is None:
-        registrar_role.code = "operator"
-        registrar_role.name = "Оператор"
-        registrar_role.description = "Работает с регистрацией и потоком пациентов"
-        role_by_code.pop("registrar", None)
-        role_by_code["operator"] = registrar_role
 
     for code, name, description in STAFF_ROLES:
         role = role_by_code.get(code)
@@ -457,16 +454,14 @@ def seed_reference_data(db: Session) -> None:
 
     centers = _ensure_workspace_centers(db)
 
-    roles = [
-        Role(code="admin", name="Администратор", description="Полный доступ"),
-        Role(code="registrar", name="Регистратор", description="Работа с клиентами и обращениями"),
-    ]
-    db.add_all(roles)
+    # Остальные роли (председатель, сотрудник) заводит _ensure_user_roles_and_staff ниже.
+    admin_role = Role(code="admin", name="Администратор", description="Полный доступ")
+    db.add(admin_role)
     db.flush()
 
     admin = User(
         center_id=centers[0].id,
-        role_id=roles[0].id,
+        role_id=admin_role.id,
         login="admin",
         password_hash=hash_password("admin123"),
         full_name="Администратор системы",

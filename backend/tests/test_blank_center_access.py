@@ -1,6 +1,6 @@
 """Бланки отдают только медцентры, в которых работает сотрудник.
 
-Врач, председатель и оператор получают списки, остатки и номера бланков своих медцентров
+Сотрудники и председатель получают списки, остатки и номера бланков своих медцентров
 (основного и дополнительных). Чужой центр и отсутствие центра дают 403. Админ видит все
 центры. Тест на маршруты ловит новый GET с центром, если в нем забыли проверку.
 """
@@ -39,7 +39,9 @@ def _dependency_calls(dependant) -> set:
 
 
 class BlankCenterAccessTests(unittest.TestCase):
-    ROLE_CODES = ("admin", "chairman", "doctor", "operator")
+    ROLE_CODES = ("admin", "chairman", "employee")
+    # Логин учетки и ее роль: два сотрудника работают в разных наборах медцентров.
+    USERS = {"admin": "admin", "chairman": "chairman", "anna": "employee", "olga": "employee"}
 
     def setUp(self):
         self.engine = create_engine("sqlite:///:memory:")
@@ -51,13 +53,13 @@ class BlankCenterAccessTests(unittest.TestCase):
             db.flush()
             db.add_all(
                 User(
-                    role_id=roles[code].id,
-                    login=code,
-                    password_hash=hash_password(f"{code}123"),
-                    full_name=f"Сотрудник {code}",
+                    role_id=roles[role_code].id,
+                    login=login,
+                    password_hash=hash_password(f"{login}123"),
+                    full_name=f"Сотрудник {login}",
                     is_active=True,
                 )
-                for code in self.ROLE_CODES
+                for login, role_code in self.USERS.items()
             )
             db.commit()
 
@@ -69,7 +71,7 @@ class BlankCenterAccessTests(unittest.TestCase):
         return db.execute(select(User).where(User.login == login)).scalar_one()
 
     def _seed(self, db) -> dict[str, Center]:
-        # Врач работает в «own» и «extra», председатель и оператор только в «own»,
+        # Анна работает в «own» и «extra», председатель и Ольга только в «own»,
         # «foreign» никому из них не назначен. Серия каждого центра называется по его ключу.
         centers = {
             "own": Center(code="center-a", name="Центр А"),
@@ -78,11 +80,11 @@ class BlankCenterAccessTests(unittest.TestCase):
         }
         db.add_all(centers.values())
         db.flush()
-        doctor = self._user(db, "doctor")
-        doctor.center = centers["own"]
-        doctor.extra_centers = [centers["extra"]]
+        anna = self._user(db, "anna")
+        anna.center = centers["own"]
+        anna.extra_centers = [centers["extra"]]
         self._user(db, "chairman").center = centers["own"]
-        self._user(db, "operator").center = centers["own"]
+        self._user(db, "olga").center = centers["own"]
 
         for key, center in centers.items():
             series = key.upper()
@@ -166,25 +168,25 @@ class BlankCenterAccessTests(unittest.TestCase):
             "stats": lambda: blanks_routes.get_stats(center_id=center_id, db=db, current_user=user),
         }
 
-    def test_doctor_is_refused_lists_of_foreign_or_missing_center(self):
+    def test_employee_is_refused_lists_of_foreign_or_missing_center(self):
         with self.Session() as db:
             centers = self._seed(db)
-            doctor = self._user(db, "doctor")
+            anna = self._user(db, "anna")
             for center_id in (centers["foreign"].id, None):
-                for name, call in self._list_calls(db, doctor, center_id, series="FOREIGN").items():
+                for name, call in self._list_calls(db, anna, center_id, series="FOREIGN").items():
                     with self.subTest(center_id=center_id, route=name):
                         with self.assertRaises(HTTPException) as raised:
                             call()
                         self.assertEqual(raised.exception.status_code, 403)
 
-    def test_doctor_sees_own_and_extra_centers(self):
+    def test_employee_sees_own_and_extra_centers(self):
         with self.Session() as db:
             centers = self._seed(db)
-            doctor = self._user(db, "doctor")
+            anna = self._user(db, "anna")
             for key in ("own", "extra"):
                 center = centers[key]
                 with self.subTest(center=key):
-                    batches = blanks_routes.get_batches(blank_type=None, center_id=center.id, db=db, current_user=doctor)
+                    batches = blanks_routes.get_batches(blank_type=None, center_id=center.id, db=db, current_user=anna)
                     self.assertEqual([batch.series for batch in batches], [key.upper()])
 
                     page = blanks_routes.get_forms_page(
@@ -196,19 +198,19 @@ class BlankCenterAccessTests(unittest.TestCase):
                         limit=50,
                         offset=0,
                         db=db,
-                        current_user=doctor,
+                        current_user=anna,
                     )
                     self.assertEqual(page.total, 2)
                     self.assertTrue(all(item.center_id == center.id for item in page.items))
 
-                    for name, call in self._list_calls(db, doctor, center.id, series=key.upper()).items():
+                    for name, call in self._list_calls(db, anna, center.id, series=key.upper()).items():
                         with self.subTest(route=name):
                             call()
 
-    def test_operator_and_chairman_are_limited_to_their_own_center(self):
+    def test_single_center_employee_and_chairman_are_limited_to_their_own_center(self):
         with self.Session() as db:
             centers = self._seed(db)
-            for login in ("operator", "chairman"):
+            for login in ("olga", "chairman"):
                 user = self._user(db, login)
                 with self.subTest(login=login):
                     form = blanks_routes.get_next_form(

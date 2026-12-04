@@ -63,8 +63,8 @@ class PrintQueueTests(unittest.TestCase):
         self.file_path.write_bytes(b"docx")
         with self.Session() as db:
             admin_role = Role(code="admin", name="Администратор")
-            operator_role = Role(code="operator", name="Оператор")
-            db.add_all([admin_role, operator_role])
+            employee_role = Role(code="employee", name="Сотрудник")
+            db.add_all([admin_role, employee_role])
             db.flush()
             center_a = Center(code="center-a", name="Медцентр 1")
             center_b = Center(code="center-b", name="Медцентр 2")
@@ -73,8 +73,8 @@ class PrintQueueTests(unittest.TestCase):
             db.add_all(
                 [
                     User(role_id=admin_role.id, login="admin", password_hash=hash_password("x"), full_name="Админ", center_id=center_a.id),
-                    User(role_id=operator_role.id, login="op_a", password_hash=hash_password("x"), full_name="Оператор A", center_id=center_a.id),
-                    User(role_id=operator_role.id, login="op_b", password_hash=hash_password("x"), full_name="Оператор B", center_id=center_b.id),
+                    User(role_id=employee_role.id, login="op_a", password_hash=hash_password("x"), full_name="Оператор A", center_id=center_a.id),
+                    User(role_id=employee_role.id, login="op_b", password_hash=hash_password("x"), full_name="Оператор B", center_id=center_b.id),
                 ]
             )
             client = Client(patient_number=1, last_name="Иванов", first_name="Иван", birth_date=date(1990, 1, 1))
@@ -146,7 +146,7 @@ class PrintQueueTests(unittest.TestCase):
             db.commit()
             self.assertFalse(service.agent_is_online(agent, service.utc_now()))
 
-    def test_operator_cannot_print_document_of_other_center(self):
+    def test_employee_cannot_print_document_of_other_center(self):
         with self.Session() as db:
             agent, _ = self._agent(db, self.center_a_id)
             self._bring_online(db, agent)

@@ -71,7 +71,7 @@ class NotificationTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         with self.Session() as db:
             db.add(Center(id=1, code="center-a", name="Мед-Авто"))
-            roles = {code: Role(code=code, name=code) for code in ("admin", "doctor")}
+            roles = {code: Role(code=code, name=code) for code in ("admin", "employee")}
             db.add_all(roles.values())
             db.flush()
             db.add_all(
@@ -101,7 +101,7 @@ class NotificationTests(unittest.TestCase):
                         is_active=False,
                     ),
                     User(
-                        role_id=roles["doctor"].id,
+                        role_id=roles["employee"].id,
                         login="boris",
                         password_hash=hash_password("boris123"),
                         full_name="Борис",
@@ -224,7 +224,7 @@ class NotificationTests(unittest.TestCase):
                     login="ivan",
                     password="pass1234",
                     full_name="Иван Сотрудников",
-                    role_code="doctor",
+                    role_code="employee",
                     center_ids=[1],
                     schedules=[schedule()],
                 ),
@@ -249,7 +249,7 @@ class NotificationTests(unittest.TestCase):
                     login="petr",
                     password="pass1234",
                     full_name="Петр",
-                    role_code="doctor",
+                    role_code="employee",
                     center_ids=[1],
                 ),
                 background_tasks=background,

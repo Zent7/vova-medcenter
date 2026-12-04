@@ -29,7 +29,7 @@ from app.schemas.user_admin import StaffCentersUpdate, StaffUserCreate  # noqa: 
 
 
 class StaffCenterScopeTests(unittest.TestCase):
-    ROLE_CODES = ("chairman", "admin", "doctor", "operator")
+    ROLE_CODES = ("chairman", "admin", "employee")
 
     def setUp(self):
         self.engine = create_engine("sqlite:///:memory:")
@@ -58,11 +58,11 @@ class StaffCenterScopeTests(unittest.TestCase):
                         full_name="Админ",
                     ),
                     User(
-                        role_id=roles["operator"].id,
+                        role_id=roles["employee"].id,
                         center_id=second.id,
-                        login="operator",
-                        password_hash=hash_password("operator123"),
-                        full_name="Оператор второго центра",
+                        login="employee",
+                        password_hash=hash_password("employee123"),
+                        full_name="Сотрудник второго центра",
                     ),
                     User(
                         role_id=roles["chairman"].id,
@@ -84,11 +84,11 @@ class StaffCenterScopeTests(unittest.TestCase):
         return db.execute(select(User).where(User.login == "admin")).scalar_one()
 
     def _create(self, db, **overrides):
-        values = {"login": "new", "password": "temp12345", "full_name": "Новый", "role_code": "doctor"}
+        values = {"login": "new", "password": "temp12345", "full_name": "Новый", "role_code": "employee"}
         values.update(overrides)
         return staff_routes.create_staff(payload=StaffUserCreate(**values), background_tasks=BackgroundTasks(), current_user=self._admin(db), db=db)
 
-    def test_doctor_is_pinned_to_the_chosen_center(self):
+    def test_employee_is_pinned_to_the_chosen_center(self):
         with self.Session() as db:
             created = self._create(db, center_id=self.second_id)
 
@@ -100,11 +100,10 @@ class StaffCenterScopeTests(unittest.TestCase):
 
     def test_center_is_required_for_everyone_but_the_admin(self):
         with self.Session() as db:
-            for role_code in ("doctor", "operator"):
-                with self.assertRaises(HTTPException) as raised:
-                    self._create(db, role_code=role_code)
-                self.assertEqual(raised.exception.status_code, 400, role_code)
-                self.assertEqual(raised.exception.detail, "Выберите медцентр сотрудника")
+            with self.assertRaises(HTTPException) as raised:
+                self._create(db, role_code="employee")
+            self.assertEqual(raised.exception.status_code, 400)
+            self.assertEqual(raised.exception.detail, "Выберите медцентр сотрудника")
             self.assertIsNone(db.execute(select(User).where(User.login == "new")).scalar_one_or_none())
 
     def test_unknown_or_closed_center_is_refused(self):
@@ -126,7 +125,7 @@ class StaffCenterScopeTests(unittest.TestCase):
             self.assertIsNone(stored.center_id)
 
     def test_login_returns_the_pinned_center(self):
-        response = auth_routes.login(LoginRequest(login="operator", password="operator123"))
+        response = auth_routes.login(LoginRequest(login="employee", password="employee123"))
 
         self.assertEqual(response.center_id, self.second_id)
         self.assertEqual(response.center_name, "Второй центр")
@@ -149,8 +148,8 @@ class StaffCenterScopeTests(unittest.TestCase):
         with self.Session() as db:
             listed = {user.login: user for user in staff_routes.list_staff(_=self._admin(db), db=db)}
 
-        self.assertEqual(listed["operator"].center_name, "Второй центр")
-        self.assertFalse(listed["operator"].all_centers)
+        self.assertEqual(listed["employee"].center_name, "Второй центр")
+        self.assertFalse(listed["employee"].all_centers)
         self.assertTrue(listed["admin"].all_centers)
         self.assertIsNone(listed["admin"].center_name)
 
@@ -219,10 +218,10 @@ class StaffCenterScopeTests(unittest.TestCase):
         self.assertFalse(response.all_centers)
 
     def test_login_of_single_center_employee_and_admin(self):
-        operator = auth_routes.login(LoginRequest(login="operator", password="operator123"))
+        employee = auth_routes.login(LoginRequest(login="employee", password="employee123"))
         admin = auth_routes.login(LoginRequest(login="admin", password="admin123"))
 
-        self.assertEqual([center.name for center in operator.centers], ["Второй центр"])
+        self.assertEqual([center.name for center in employee.centers], ["Второй центр"])
         self.assertEqual(admin.centers, [])
 
     def test_staff_list_shows_every_center_of_everyone(self):
@@ -231,7 +230,7 @@ class StaffCenterScopeTests(unittest.TestCase):
             listed = {user.login: user for user in staff_routes.list_staff(_=self._admin(db), db=db)}
 
         self.assertEqual(self._center_names(listed["new"]), ["Первый центр", "Второй центр"])
-        self.assertEqual(self._center_names(listed["operator"]), ["Второй центр"])
+        self.assertEqual(self._center_names(listed["employee"]), ["Второй центр"])
         self.assertEqual(listed["admin"].centers, [])
 
     def _update(self, db, login, center_ids):
@@ -242,35 +241,35 @@ class StaffCenterScopeTests(unittest.TestCase):
 
     def test_existing_employee_gets_more_centers_and_has_to_sign_in_again(self):
         with self.Session() as db:
-            before = db.execute(select(User).where(User.login == "operator")).scalar_one().session_epoch
+            before = db.execute(select(User).where(User.login == "employee")).scalar_one().session_epoch
 
-            updated = self._update(db, "operator", [self.second_id, self.first_id])
+            updated = self._update(db, "employee", [self.second_id, self.first_id])
 
             self.assertEqual(updated.center_id, self.second_id)
             self.assertEqual(self._center_names(updated), ["Второй центр", "Первый центр"])
-            after = db.execute(select(User).where(User.login == "operator")).scalar_one().session_epoch
+            after = db.execute(select(User).where(User.login == "employee")).scalar_one().session_epoch
             self.assertNotEqual(before, after)
 
     def test_changing_the_main_center_and_taking_one_away(self):
         with self.Session() as db:
             third_id = self._third_center_id(db)
-            self._update(db, "operator", [self.second_id, self.first_id, third_id])
+            self._update(db, "employee", [self.second_id, self.first_id, third_id])
 
-            switched = self._update(db, "operator", [third_id, self.second_id])
+            switched = self._update(db, "employee", [third_id, self.second_id])
             self.assertEqual(switched.center_id, third_id)
             self.assertEqual(self._center_names(switched), ["Третий центр", "Второй центр"])
 
-            narrowed = self._update(db, "operator", [self.second_id])
+            narrowed = self._update(db, "employee", [self.second_id])
             self.assertEqual(self._center_names(narrowed), ["Второй центр"])
             self.assertEqual(db.execute(select(user_extra_centers)).all(), [])
 
     def test_unchanged_centers_keep_the_session(self):
         with self.Session() as db:
-            before = db.execute(select(User).where(User.login == "operator")).scalar_one().session_epoch
+            before = db.execute(select(User).where(User.login == "employee")).scalar_one().session_epoch
 
-            self._update(db, "operator", [self.second_id])
+            self._update(db, "employee", [self.second_id])
 
-            after = db.execute(select(User).where(User.login == "operator")).scalar_one().session_epoch
+            after = db.execute(select(User).where(User.login == "employee")).scalar_one().session_epoch
             self.assertEqual(before, after)
 
     def test_update_refuses_admin_unknown_user_and_bad_centers(self):
@@ -290,11 +289,11 @@ class StaffCenterScopeTests(unittest.TestCase):
                 ([self.second_id, self.closed_id], "Медцентр не найден"),
             ):
                 with self.assertRaises(HTTPException) as raised:
-                    self._update(db, "operator", center_ids)
+                    self._update(db, "employee", center_ids)
                 self.assertEqual(raised.exception.detail, detail)
 
-            operator = db.execute(select(User).where(User.login == "operator")).scalar_one()
-            self.assertEqual(operator.center_id, self.second_id)
+            employee = db.execute(select(User).where(User.login == "employee")).scalar_one()
+            self.assertEqual(employee.center_id, self.second_id)
 
     def test_chairman_can_be_given_several_centers_like_anyone(self):
         with self.Session() as db:

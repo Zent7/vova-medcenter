@@ -18,7 +18,7 @@ from app.models.service import Service
 from app.models.user import User
 from app.schemas.payment import CashReportRowRead, CashReportServiceRead, PaymentRead
 
-CASH_ROLE_CODES = ("admin", "operator")
+CASH_ROLE_CODES = ("admin", "employee")
 
 
 def require_cash_access(current_user: User = Depends(get_current_user)) -> User:
@@ -26,12 +26,12 @@ def require_cash_access(current_user: User = Depends(get_current_user)) -> User:
     if role_code not in CASH_ROLE_CODES:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Касса доступна только админу и оператору",
+            detail="Касса доступна только админу и сотруднику",
         )
     return current_user
 
 
-# Кассовый отчет открывают админ и оператор (оператор только по своим медцентрам, см.
+# Кассовый отчет открывают админ и сотрудник (сотрудник только по своим медцентрам, см.
 # _cash_center_id); сырой список платежей остается только у админа.
 router = APIRouter()
 
@@ -133,8 +133,8 @@ def list_cash_report_rows(
 def _cash_center_id(current_user: User, requested_center_id: int | None) -> int | None:
     """Медцентр, чью кассу открывает пользователь; None означает кассу всех центров.
 
-    Админ видит все центры. Оператор видит только свои (основной и дополнительные):
-    центр не назван — берется основной. Оператору без медцентра касса не открывается.
+    Админ видит все центры. Сотрудник видит только свои (основной и дополнительные):
+    центр не назван — берется основной. Сотруднику без медцентра касса не открывается.
     """
     if current_user.sees_all_centers:
         return requested_center_id

@@ -43,7 +43,7 @@ from app.schemas.work_schedule import (  # noqa: E402
 from app.services import work_schedule as service  # noqa: E402
 
 
-ROLE_CODES = ("admin", "operator", "doctor", "chairman")
+ROLE_CODES = ("admin", "employee", "chairman")
 
 
 class ScheduleAuditTests(unittest.TestCase):
@@ -66,7 +66,7 @@ class ScheduleAuditTests(unittest.TestCase):
                 is_active=True,
             )
             boris = User(
-                role_id=roles["doctor"].id,
+                role_id=roles["employee"].id,
                 login="boris",
                 password_hash=hash_password("boris123"),
                 full_name="Борис Врачов",
@@ -143,7 +143,7 @@ class ScheduleAuditTests(unittest.TestCase):
                 login="viktor",
                 password="viktor123",
                 full_name="Виктор",
-                role_code="doctor",
+                role_code="employee",
                 center_ids=[self.center_id],
                 schedules=[self._item("3/3", time(8), time(20))],
                 hourly_rate=Decimal("250"),
@@ -164,7 +164,7 @@ class ScheduleAuditTests(unittest.TestCase):
     def test_staff_without_schedule_is_not_logged(self):
         with self.Session() as db:
             payload = StaffUserCreate(
-                login="olga", password="olga123", full_name="Ольга", role_code="operator", center_ids=[self.center_id]
+                login="olga", password="olga123", full_name="Ольга", role_code="employee", center_ids=[self.center_id]
             )
             staff_routes.create_staff(payload=payload, background_tasks=BackgroundTasks(), current_user=self._admin(db), db=db)
             self.assertEqual(self._entries(db), [])
@@ -362,11 +362,11 @@ class ScheduleAuditTests(unittest.TestCase):
     def test_month_generation_is_logged_for_each_employee_who_got_shifts(self):
         with self.Session() as db:
             self._boris_schedule(db).schedule_anchor_date = date(2026, 11, 1)
-            operator = db.execute(select(Role).where(Role.code == "operator")).scalar_one()
+            employee_role = db.execute(select(Role).where(Role.code == "employee")).scalar_one()
             # У Анны график есть, а первой смены нет: в журнал она не попадает, в ответе — в списке «без первой смены».
             db.add(
                 User(
-                    role_id=operator.id,
+                    role_id=employee_role.id,
                     login="anna",
                     password_hash=hash_password("anna123"),
                     full_name="Анна Операторова",
@@ -429,8 +429,8 @@ class StaffDeleteAuditTests(unittest.TestCase):
         with self.Session() as db:
             center = Center(code="center-a", name="Центр А")
             admin_role = Role(code="admin", name="admin")
-            doctor_role = Role(code="doctor", name="doctor")
-            db.add_all([center, admin_role, doctor_role])
+            employee_role = Role(code="employee", name="employee")
+            db.add_all([center, admin_role, employee_role])
             db.flush()
             self.center_id = center.id
             db.add(
@@ -449,7 +449,7 @@ class StaffDeleteAuditTests(unittest.TestCase):
             ):
                 db.add(
                     User(
-                        role_id=doctor_role.id,
+                        role_id=employee_role.id,
                         login=login,
                         password_hash=hash_password("secret123"),
                         full_name=full_name,

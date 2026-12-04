@@ -65,7 +65,7 @@ def require_session_manager(current_user: User = Depends(get_current_user)) -> U
 
 
 # Учетные записи сотрудников и отчеты — только у админа. Председатель ими не
-# пользуется: он работает с осмотрами и бланками. Касса открыта и оператору, см.
+# пользуется: он работает с осмотрами и бланками. Касса открыта и сотруднику, см.
 # require_cash_access в payments.py.
 def require_admin(current_user: User = Depends(get_current_user)) -> User:
     if current_user.role.code != "admin":

@@ -54,7 +54,7 @@ class WorkScheduleMonthRead(BaseModel):
     year: int
     month: int
     days_in_month: int
-    # Админ редактирует таблицу; врач и оператор только смотрят.
+    # Админ редактирует таблицу; сотрудник только смотрит.
     can_edit: bool
     # Таблица одного медцентра; centers — вкладки, которые видит смотрящий.
     center: WorkScheduleCenterRead
@@ -71,7 +71,7 @@ class WorkScheduleHoursDayRead(BaseModel):
 class WorkScheduleTotalsRead(BaseModel):
     days: int
     hours: float
-    # Часы × ставка; None, если ставка не задана или статистику смотрит врач или оператор.
+    # Часы × ставка; None, если ставка не задана или статистику смотрит сотрудник.
     amount: float | None = None
 
 
@@ -88,10 +88,10 @@ class WorkScheduleStatsRowRead(BaseModel):
     pattern: str | None = None
     shift_start: str | None = None
     shift_end: str | None = None
-    # Ставка видна только админу: врачу и оператору отдается None.
+    # Ставка видна только админу: сотруднику отдается None.
     hourly_rate: float | None = None
     days: list[WorkScheduleHoursDayRead] = Field(default_factory=list)
-    # Отметки «На работу» и ручные правки факта за месяц; врачу и оператору приходят только свои.
+    # Отметки «На работу» и ручные правки факта за месяц; сотруднику приходят только свои.
     marks: list[WorkScheduleMarkRead] = Field(default_factory=list)
     plan: WorkScheduleTotalsRead
     fact: WorkScheduleTotalsRead

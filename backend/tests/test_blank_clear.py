@@ -382,8 +382,7 @@ class BlankClearTests(unittest.TestCase):
 
         for role in (
             SimpleNamespace(code="chairman"),
-            SimpleNamespace(code="operator"),
-            SimpleNamespace(code="doctor"),
+            SimpleNamespace(code="employee"),
             None,
         ):
             with self.assertRaises(HTTPException) as error:

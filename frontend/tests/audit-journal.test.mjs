@@ -168,7 +168,7 @@ test("страница экранирует имена и говорит, ког
 
 test("журнал открыт только админу", () => {
   assert.equal(loadJournal("admin").canViewAuditJournal(), true);
-  for (const role of ["chairman", "doctor", "operator"]) {
+  for (const role of ["chairman", "employee"]) {
     assert.equal(loadJournal(role).canViewAuditJournal(), false, role);
   }
 });

@@ -4,8 +4,10 @@ import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-// Учетные записи сотрудников и отчеты — только у админа, касса — у админа и оператора.
+// Учетные записи сотрудников и отчеты — только у админа, касса — у админа и сотрудника.
 // Председатель заходит в программу постоянно и не должен видеть эти разделы.
+// Врач и оператор работают под одной ролью «Сотрудник» (employee) с правами обеих; прежних
+// кодов doctor и operator сервер больше не выдает, и открывать они ничего не должны.
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 const appSource = readFileSync(resolve(testDir, "../public/demo/app.js"), "utf8");
@@ -45,19 +47,19 @@ function allowedFor(name, roleCode) {
   return new Function("appState", `${extractFunction(name)}\nreturn ${name}();`)({ auth: { roleCode } });
 }
 
-test("сотрудники и отчеты доступны только админу, касса — админу и оператору", () => {
+test("сотрудники и отчеты доступны только админу, касса — админу и сотруднику", () => {
   assert.deepEqual(accessFor("admin"), { staff: true, reports: true, cash: true });
-  assert.deepEqual(accessFor("operator"), { staff: false, reports: false, cash: true });
-  for (const roleCode of ["chairman", "doctor", ""]) {
+  assert.deepEqual(accessFor("employee"), { staff: false, reports: false, cash: true });
+  for (const roleCode of ["chairman", "doctor", "operator", ""]) {
     assert.deepEqual(accessFor(roleCode), { staff: false, reports: false, cash: false }, roleCode || "без роли");
   }
 });
 
-test("«Бланки» открыты врачу, председателю и админу, но не оператору", () => {
-  for (const roleCode of ["admin", "chairman", "doctor"]) {
+test("«Бланки» открыты сотруднику, председателю и админу", () => {
+  for (const roleCode of ["admin", "chairman", "employee"]) {
     assert.equal(allowedFor("canAccessBlanksWorkspace", roleCode), true, roleCode);
   }
-  for (const roleCode of ["operator", ""]) {
+  for (const roleCode of ["doctor", "operator", ""]) {
     assert.equal(allowedFor("canAccessBlanksWorkspace", roleCode), false, roleCode || "без роли");
   }
 });
@@ -66,10 +68,26 @@ test("«Шаблоны» и «XML» остаются у админа и пред
   for (const roleCode of ["admin", "chairman"]) {
     assert.equal(allowedFor("canAccessServiceWorkspace", roleCode), true, roleCode);
   }
-  for (const roleCode of ["doctor", "operator", ""]) {
+  for (const roleCode of ["employee", ""]) {
     assert.equal(allowedFor("canAccessServiceWorkspace", roleCode), false, roleCode || "без роли");
   }
   assert.match(appSource, /const SERVICE_WORKSPACE_PAGES = \["templates", "xml"\];/);
+});
+
+test("сотрудник — врач и оператор в одной учетной записи: бланки, касса и график работы", () => {
+  // Бланки были у врача, касса — у оператора, график видели оба.
+  for (const name of ["canAccessBlanksWorkspace", "canAccessCashWorkspace", "canViewWorkSchedule"]) {
+    assert.equal(allowedFor(name, "employee"), true, name);
+  }
+  // Разделы админа и служебные разделы закрыты, как были закрыты врачу и оператору.
+  for (const name of [
+    "canManageEmployeeWorkspace",
+    "canAccessReportsWorkspace",
+    "canAccessServiceWorkspace",
+    "canPurgeAllClients",
+  ]) {
+    assert.equal(allowedFor(name, "employee"), false, name);
+  }
 });
 
 test("пункты меню «Касса», «Бланки» и «Отчеты» скрыты у тех, кому они не положены", () => {

@@ -27,10 +27,10 @@ from app.models.staff_schedule_day import StaffScheduleDay
 from app.models.user import Role, User
 from app.services.audit import write_audit_log
 
-# Порядок в таблице: сначала операторы, потом врачи и председатель. Админ медцентра не имеет, в таблицу не попадает.
-SCHEDULE_ROLE_ORDER = ("operator", "doctor", "chairman")
-# Кто открывает график: админ видит и ставки, врач и оператор — только свои медцентры и без денег.
-VIEWER_ROLE_CODES = ("admin", "operator", "doctor")
+# Порядок в таблице: сначала сотрудники, потом председатель. Админ медцентра не имеет, в таблицу не попадает.
+SCHEDULE_ROLE_ORDER = ("employee", "chairman")
+# Кто открывает график: админ видит и ставки, сотрудник — только свои медцентры и без денег.
+VIEWER_ROLE_CODES = ("admin", "employee")
 # Цвет медцентра. Известные коды закреплены за слотом, остальные берут цвет по номеру.
 CENTER_PALETTE = ("#2F6FB3", "#2E9E6A", "#D9822B", "#8E5BB5", "#C0504D", "#3A9AA8")
 CENTER_PALETTE_SLOTS = {"center-a": 0, "center-b": 1, "center-c": 2}
@@ -162,7 +162,7 @@ def active_centers(db: Session) -> list[Center]:
 
 
 def scope_centers(db: Session, viewer: User) -> list[Center]:
-    """Медцентры, которые видит смотрящий: админ — все активные, врач и оператор — свои, основной первым."""
+    """Медцентры, которые видит смотрящий: админ — все активные, сотрудник — свои, основной первым."""
     if viewer.role.code == "admin":
         return active_centers(db)
     return [center for center in viewer.work_centers if center.is_active]
@@ -350,7 +350,7 @@ def stats_payload(
 ) -> dict:
     """План и факт по сотрудникам медцентра за месяц; с деньгами — сумма «часы × ставка».
 
-    Админ получает всех со ставками и суммами. Врач и оператор получают `only_user_id` и
+    Админ получает всех со ставками и суммами. Сотрудник получает `only_user_id` и
     `with_money=False`: одна строка без ставки и сумм, часы остаются.
 
     Факт дня — ручная правка на смене этого медцентра, если она задана; иначе минуты отметок «На работу»

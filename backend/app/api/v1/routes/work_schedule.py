@@ -22,8 +22,8 @@ from app.services import work_schedule as service
 from app.services import work_status
 from app.services.notifications import notify_change
 
-# График работы по медцентрам: таблица месяца открыта админу, врачу и оператору. Статистика у врача и
-# оператора — только их собственные часы своего медцентра, без ставок и сумм; ставки и все правки —
+# График работы по медцентрам: таблица месяца открыта админу и сотруднику. Статистика у сотрудника —
+# только его собственные часы своего медцентра, без ставок и сумм; ставки и все правки —
 # только админу. Каждый запрос называет медцентр (center_id); без него берется первый медцентр
 # смотрящего. Маршруты ниже подключены в router.py под /work-schedule.
 router = APIRouter()
@@ -33,7 +33,7 @@ def require_schedule_viewer(current_user: User = Depends(get_current_user)) -> U
     if current_user.role.code not in service.VIEWER_ROLE_CODES:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="График работы доступен админу, врачу и оператору",
+            detail="График работы доступен админу и сотруднику",
         )
     return current_user
 
@@ -95,7 +95,7 @@ def read_stats(
     if viewer.role.code == "admin":
         payload = service.stats_payload(db, center, year, month, counted, marks=marks)
     else:
-        # Врач и оператор видят только свои часы в своем медцентре: чужие строки и ставки в ответ не попадают.
+        # Сотрудник видит только свои часы в своем медцентре: чужие строки и ставки в ответ не попадают.
         payload = service.stats_payload(
             db, center, year, month, counted, only_user_id=viewer.id, with_money=False, marks=marks
         )

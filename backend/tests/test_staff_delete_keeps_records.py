@@ -44,8 +44,8 @@ class StaffDeleteKeepsRecordsTests(unittest.TestCase):
 
         with self.Session() as db:
             admin_role = Role(code="admin", name="Админ")
-            operator_role = Role(code="operator", name="Оператор")
-            db.add_all([admin_role, operator_role])
+            employee_role = Role(code="employee", name="Сотрудник")
+            db.add_all([admin_role, employee_role])
             db.flush()
             db.add_all(
                 [
@@ -56,13 +56,13 @@ class StaffDeleteKeepsRecordsTests(unittest.TestCase):
                         full_name="Админ",
                     ),
                     User(
-                        role_id=operator_role.id,
+                        role_id=employee_role.id,
                         login="clean",
                         password_hash=hash_password("clean123"),
                         full_name="Без записей",
                     ),
                     User(
-                        role_id=operator_role.id,
+                        role_id=employee_role.id,
                         login="worked",
                         password_hash=hash_password("worked123"),
                         full_name="С записями",

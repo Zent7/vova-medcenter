@@ -37,7 +37,7 @@ function load(names, returned, context = {}) {
 }
 
 // Форма создания или изменения: только то, что читают функции графика.
-function fakeForm({ role = "doctor", checked = [], values = {} } = {}) {
+function fakeForm({ role = "employee", checked = [], values = {} } = {}) {
   const elements = { role_code: { value: role } };
   for (const [name, value] of Object.entries(values)) elements[name] = { value };
   return {
