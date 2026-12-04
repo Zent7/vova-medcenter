@@ -11480,13 +11480,10 @@ function getDriverPrintBlankParts(blank, selectedSeries) {
   const number = series && fullNumber.startsWith(series)
     ? fullNumber.slice(series.length).trim()
     : fullNumber;
-  const primaryDateSource = blank?.issued_at || blank?.created_at || "";
-  const primaryDate = primaryDateSource ? formatApiDate(primaryDateSource) : "";
   return {
     series,
     number,
     fullNumber,
-    primaryDate,
   };
 }
 
@@ -12106,9 +12103,6 @@ async function openDriverPrintFlow(options = {}) {
     const visibleSeries = flowState.legacyCertificateFlow
       ? getNumberedCertificateDisplaySeries(flowState.selectedSeries, flowState.selectedCertificateType, client)
       : flowState.selectedSeries;
-    const visiblePrimarySeries = flowState.legacyCertificateFlow
-      ? getNumberedCertificateDisplaySeries(blankParts.series || flowState.selectedSeries, flowState.selectedCertificateType, client)
-      : blankParts.series;
     const visibleCertificateType = flowState.selectedCertificateType || getDriverPrintCertificateType(flowState.selectedSeries);
     const certificatePrintDisabled = flowState.loading || !flowState.currentBlank?.id || !visibleCertificateType;
     const canReplaceBlank =
@@ -12157,19 +12151,6 @@ async function openDriverPrintFlow(options = {}) {
             flowState.compactCertificateFlow
               ? ""
               : '<button type="button" class="driver-print-classic__button driver-print-classic__button--duplicate" disabled>Печать дубликата</button>'
-          }
-
-          ${
-            flowState.compactCertificateFlow
-              ? ""
-              : `
-                <div class="driver-print-classic__caption driver-print-classic__caption--primary">Серия, номер, дата первоначального бланка:</div>
-                <div class="driver-print-classic__primary">
-                  <input class="driver-print-classic__input driver-print-classic__input--series" value="${escapeHtml(visiblePrimarySeries)}" readonly />
-                  <input class="driver-print-classic__input" value="${escapeHtml(blankParts.number || blankParts.fullNumber)}" readonly />
-                  <input class="driver-print-classic__input driver-print-classic__input--date" value="${escapeHtml(blankParts.primaryDate)}" readonly />
-                </div>
-              `
           }
 
           ${flowState.error || flowState.batchPartsError ? `<div class="driver-print-classic__error">${escapeHtml(flowState.error || flowState.batchPartsError)}</div>` : ""}
@@ -12238,6 +12219,12 @@ async function openDriverPrintFlow(options = {}) {
     seriesInput?.addEventListener("focus", openSeriesPicker);
 
     document.getElementById("driverFindBlank")?.addEventListener("click", async () => {
+      // Вписанный вручную номер «Найти номер» проверяет, как «Проверить номер», а не
+      // заменяет первым свободным. Первый свободный подбирается, когда номер не вписан.
+      if (canEnterBlankNumber && String(flowState.manualNumberDraft ?? "").trim()) {
+        await pickManualBlankNumber();
+        return;
+      }
       flowState.loading = true;
       flowState.error = "";
       const lookupSeries = resolveNumberedCertificateLookupSeries(
@@ -12313,6 +12300,7 @@ async function openDriverPrintFlow(options = {}) {
     });
 
     // Номер, вписанный вручную, берём только свободный из заведённой партии; выбор идёт в историю.
+    // Вписанный номер остаётся в поле и во время проверки, и после отказа.
     const pickManualBlankNumber = async () => {
       if (flowState.loading) return;
       const number = String(document.getElementById("driverBlankNumber")?.value || "").trim();
@@ -12321,7 +12309,17 @@ async function openDriverPrintFlow(options = {}) {
         renderFlow();
         return;
       }
+      // В поле номер уже выбранного бланка: проверять нечего. Повторная проверка
+      // сбросила бы выданный этому обращению бланк как «уже не свободен».
+      const currentParts = flowState.currentBlank?.id
+        ? getDriverPrintBlankParts(flowState.currentBlank, flowState.selectedSeries)
+        : null;
+      if (currentParts && number === String(currentParts.number || currentParts.fullNumber || "").trim()) {
+        showToast(`Бланк ${currentParts.fullNumber || currentParts.number} уже выбран`);
+        return;
+      }
 
+      flowState.manualNumberDraft = number;
       flowState.loading = true;
       flowState.error = "";
       renderFlow();
@@ -14898,6 +14896,14 @@ function bindContentEvents() {
         const series = chairmanPrintBlankState.selectedSeries;
         const number = String(chairmanNumberInput?.value || "").trim();
         if (!number) { showToast("Введите номер бланка"); return; }
+        // В поле номер уже выбранного бланка: проверять нечего, как в окне ЛМК.
+        // Повторная проверка сбросила бы выданный бланк как «уже не свободен».
+        const selectedBlank = selectedPrintBlanks.get(series);
+        const selectedParts = selectedBlank?.id ? getDriverPrintBlankParts(selectedBlank, series) : null;
+        if (selectedParts && number === String(selectedParts.number || selectedParts.fullNumber || "").trim()) {
+          showToast(`Бланк ${selectedParts.fullNumber || number} уже выбран`);
+          return;
+        }
         setChairmanBlankBusy(true);
         try {
           const state = await getChairmanBatchState(series);
@@ -15182,6 +15188,15 @@ function bindContentEvents() {
       });
 
       actionModalContent?.querySelector("[data-chairman-certificate-find-blank]")?.addEventListener("click", async (event) => {
+        // Вписанный вручную номер проверяем, а не заменяем первым свободным, как в окне ЛМК.
+        if (
+          chairmanManualDrafts.has(chairmanPrintBlankState.selectedSeries) &&
+          chairmanNumberInput && !chairmanNumberInput.readOnly &&
+          String(chairmanNumberInput.value || "").trim()
+        ) {
+          await pickManualChairmanBlank(event);
+          return;
+        }
         await findChairmanBlank(getSelectedCertificateSeries(), event.currentTarget);
       });
 

@@ -5056,12 +5056,6 @@ body[data-page="dashboard"] .sketch-table__grid--row > .excel-doctor-mark {
   color: #2c3742;
 }
 
-.driver-print-classic__caption--primary {
-  margin-top: 9px;
-  margin-left: 4px;
-  font-size: 12px;
-}
-
 .driver-print-classic__lookup {
   display: grid;
   grid-template-columns: 72px 108px 1fr;
@@ -5081,10 +5075,6 @@ body[data-page="dashboard"] .sketch-table__grid--row > .excel-doctor-mark {
 
 .driver-print-classic__input--series {
   text-align: center;
-}
-
-.driver-print-classic__input--date {
-  font-size: 14px;
 }
 
 .chairman-checkbox {
@@ -5148,16 +5138,8 @@ body[data-page="dashboard"] .sketch-table__grid--row > .excel-doctor-mark {
   width: 132px;
   height: 27px;
   min-height: 27px;
-  margin-left: 4px;
+  margin: 0 0 9px 4px;
   padding: 2px 6px;
-}
-
-.driver-print-classic__primary {
-  display: grid;
-  grid-template-columns: 60px 112px 92px;
-  gap: 9px;
-  align-items: center;
-  margin: 0 0 13px 45px;
 }
 
 .driver-print-classic__actions {
@@ -5234,12 +5216,6 @@ body[data-page="dashboard"] .sketch-table__grid--row > .excel-doctor-mark {
 .driver-print-classic--legacy-certificate .driver-print-classic__button--duplicate {
   width: 145px;
   margin: 0 0 8px 4px;
-}
-
-.driver-print-classic--legacy-certificate .driver-print-classic__primary {
-  grid-template-columns: 96px 104px 104px;
-  gap: 9px;
-  margin: 0 0 46px 22px;
 }
 
 .blanks-page__center {
