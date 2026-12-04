@@ -109,6 +109,33 @@ function wsAbsenceRequest(values) {
   return { body: { kind: values.kind, date_from: from, date_to: to } };
 }
 
+// Первая смена: день кликом по клетке открытого месяца или датой в баннере. Дата может стоять и в прошлом
+// месяце: месяц начинается посреди цикла (5/2 с понедельника, а 1-е — вторник), и цикл начинают с понедельника
+// прошлого месяца. Прошлый месяц при этом не меняется: сервер пересчитывает смены с 1-го числа открытого.
+function wsFirstShiftRange(year, month) {
+  const previous = wsShiftMonth(year, month, -1);
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return { min: wsDateKey(previous.year, previous.month, 1), max: wsDateKey(year, month, lastDay) };
+}
+
+function wsFirstShiftDateRequest(value, range) {
+  const dateKey = String(value || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return { error: "Укажите дату первой смены." };
+  if (dateKey < range.min || dateKey > range.max) {
+    return { error: `Первую смену можно поставить с ${wsFormatDateLabel(range.min)} по ${wsFormatDateLabel(range.max)}.` };
+  }
+  return { dateKey };
+}
+
+function wsFirstShiftConfirmText(fullName, dateKey, monthStart) {
+  const kept = "Отгулы, больничные, отпуска и ручные смены останутся.";
+  const question = `Начать график ${fullName} с ${wsFormatDateLabel(dateKey)}?`;
+  if (dateKey < monthStart) {
+    return `${question}\n\nЦикл считается от этого дня. Прошлый месяц не меняется: смены по графику пересчитаются с ${wsFormatDateLabel(monthStart)}. ${kept}`;
+  }
+  return `${question}\n\nАвто-смены с этого дня пересчитаются заново. ${kept}`;
+}
+
 // Факт: в каждой строке либо оба времени, либо ни одного (тогда факт идет из отметок «На работу»).
 function wsFactItemsFromValues(rows) {
   const items = [];
@@ -423,12 +450,20 @@ function wsRenderSelection(row) {
     </div>`;
 }
 
+// Баннер выбора первой смены: клик по дню таблицы или дата, в том числе в прошлом месяце.
 function wsRenderBanner() {
   const row = wsFindRow(wsState.firstShiftUserId);
   if (!row) return "";
+  const range = wsFirstShiftRange(wsState.year, wsState.month);
   return `
     <div class="ws__banner" role="status">
-      Нажмите на день, с которого начинается график: <b>${wsEscape(row.full_name)}</b>.
+      <span>Нажмите на день, с которого начинается график: <b>${wsEscape(row.full_name)}</b>.</span>
+      <form class="ws__banner-date" data-ws-first-shift-form novalidate>
+        <label>Цикл начался в прошлом месяце? Дата первой смены
+          <input type="date" name="first_shift" min="${range.min}" max="${range.max}" />
+        </label>
+        <button class="primary-button" type="submit">Начать с этой даты</button>
+      </form>
       <button class="ghost-button" type="button" data-ws-first-shift-cancel>Отмена</button>
     </div>`;
 }
@@ -819,26 +854,46 @@ async function wsCellClick(userId, dateKey) {
   if (!row) return;
   if (wsState.firstShiftUserId) {
     if (Number(wsState.firstShiftUserId) !== Number(userId)) {
-      showToast(`Выберите день в строке: ${row.full_name}.`);
+      const target = wsFindRow(wsState.firstShiftUserId);
+      showToast(`Выберите день в строке: ${target ? target.full_name : row.full_name}.`);
       return;
     }
-    const label = wsFormatDateLabel(dateKey);
-    if (!window.confirm(`Начать график ${row.full_name} с ${label}?\n\nАвто-смены с этого дня пересчитаются заново. Отгулы, больничные, отпуска и ручные смены останутся.`)) return;
-    wsState.firstShiftUserId = null;
-    wsState.busy = true;
-    renderApp();
-    const error = await wsSend(wsWithCenter(`/work-schedule/${encodeURIComponent(userId)}/first-shift`), "POST", { work_date: dateKey });
-    wsState.busy = false;
-    if (error) {
-      showToast(error);
-      renderApp();
-      return;
-    }
-    showToast(`График ${row.full_name} начат с ${label}.`);
-    await loadWorkSchedule();
+    await wsApplyFirstShift(userId, dateKey);
     return;
   }
   openWsDayModal(userId, dateKey);
+}
+
+// «Назначить первую смену» с дня dateKey: из клика по клетке или из даты в баннере (она бывает в прошлом месяце).
+async function wsApplyFirstShift(userId, dateKey) {
+  const row = wsFindRow(userId);
+  if (!row || !wsCanEdit()) return;
+  const monthStart = wsDateKey(wsState.year, wsState.month, 1);
+  if (!window.confirm(wsFirstShiftConfirmText(row.full_name, dateKey, monthStart))) return;
+  wsState.firstShiftUserId = null;
+  wsState.busy = true;
+  renderApp();
+  const error = await wsSend(wsWithCenter(`/work-schedule/${encodeURIComponent(userId)}/first-shift`), "POST", { work_date: dateKey });
+  wsState.busy = false;
+  if (error) {
+    showToast(error);
+    renderApp();
+    return;
+  }
+  showToast(`График ${row.full_name} начат с ${wsFormatDateLabel(dateKey)}.`);
+  await loadWorkSchedule();
+}
+
+// Дата первой смены из баннера: проверяем диапазон (прошлый и открытый месяц) и ставим так же, как кликом.
+function wsSubmitFirstShiftDate(form) {
+  const input = form.querySelector('input[name="first_shift"]');
+  const request = wsFirstShiftDateRequest(input?.value, wsFirstShiftRange(wsState.year, wsState.month));
+  if (request.error) {
+    showToast(request.error);
+    input?.focus();
+    return;
+  }
+  wsApplyFirstShift(wsState.firstShiftUserId, request.dateKey);
 }
 
 function wsDayModalHtml(row, dateKey) {
@@ -1167,6 +1222,10 @@ function bindWorkScheduleEvents() {
   root.querySelector("[data-ws-first-shift-cancel]")?.addEventListener("click", () => {
     wsState.firstShiftUserId = null;
     renderApp();
+  });
+  root.querySelector("[data-ws-first-shift-form]")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    wsSubmitFirstShiftDate(event.currentTarget);
   });
   root.querySelectorAll("[data-ws-absence]").forEach((button) => {
     button.addEventListener("click", () => openWsAbsenceModal(button.dataset.wsUser, button.dataset.wsAbsence));

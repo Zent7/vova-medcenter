@@ -48,9 +48,65 @@ return {
   wsResolveCreateTarget, wsShiftMonth, wsFormatDateLabel, wsIsWeekend, buildWsHoursChart, wsCellContent,
   wsEscape, renderWorkScheduleContent, wsRenderCenterTabs, wsWithCenter, wsCenterQuery, wsConflictText, wsStatsKey,
   wsStatsReady, wsCanSeeMoney, wsMonthReportHtml, wsRenderMarksTable, wsStatsListing,
+  wsFirstShiftRange, wsFirstShiftDateRequest, wsFirstShiftConfirmText,
 };`,
   )(appState, canViewWorkSchedule);
 }
+
+// Модуль админа с заглушками app.js: запросы, подтверждения и сообщения записываются, чтобы проверить путь целиком.
+function loadScheduleWithApi({ confirm = () => true } = {}) {
+  const calls = [];
+  const toasts = [];
+  const confirms = [];
+  const appState = { auth: { roleCode: "admin", userId: null } };
+  const window = {
+    confirm: (text) => {
+      confirms.push(text);
+      return confirm(text);
+    },
+  };
+  const apiRequest = async (path, options = {}) => {
+    calls.push({ path, method: options.method || "GET", body: options.body });
+    return path.startsWith("/work-schedule/month?") ? sampleGrid(currentMonth()) : { changed: 1 };
+  };
+  const module = new Function(
+    "appState",
+    "canViewWorkSchedule",
+    "window",
+    "apiRequest",
+    "showToast",
+    "renderApp",
+    "humanizeApiError",
+    `${scheduleSource}
+return { wsState, wsCellClick, wsApplyFirstShift, wsSubmitFirstShiftDate, wsShiftMonth, wsDateKey, wsFormatDateLabel };`,
+  )(
+    appState,
+    () => true,
+    window,
+    apiRequest,
+    (text) => toasts.push(text),
+    () => {},
+    (error, fallback) => fallback,
+  );
+  return { ...module, calls, toasts, confirms };
+}
+
+// Админ в режиме «Редактировать» текущего месяца выбирает первую смену Анны (строка 1).
+function pickFirstShift(schedule) {
+  const { year, month } = currentMonth();
+  Object.assign(schedule.wsState, {
+    grid: sampleGrid({ year, month }),
+    centerId: 1,
+    year,
+    month,
+    mode: "edit",
+    selectedUserId: 1,
+    firstShiftUserId: 1,
+  });
+  return { year, month };
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 function currentMonth() {
   const now = new Date();
@@ -190,6 +246,102 @@ test("править день может только админ в режиме
     other.wsState.month = month;
     assert.equal(other.wsCanEdit(), false, roleCode);
   }
+});
+
+test("первая смена: дата с 1-го числа прошлого месяца по конец открытого, через год и в високосный февраль", () => {
+  const { wsFirstShiftRange, wsFirstShiftDateRequest } = loadSchedule();
+  // 1 декабря 2026 — вторник: цикл 5/2 с понедельника начинают 30 ноября.
+  const december = wsFirstShiftRange(2026, 12);
+  assert.deepEqual(december, { min: "2026-11-01", max: "2026-12-31" });
+  assert.deepEqual(wsFirstShiftRange(2027, 1), { min: "2026-12-01", max: "2027-01-31" });
+  assert.deepEqual(wsFirstShiftRange(2028, 3), { min: "2028-02-01", max: "2028-03-31" });
+  assert.equal(wsFirstShiftRange(2028, 2).max, "2028-02-29");
+
+  assert.deepEqual(wsFirstShiftDateRequest("2026-11-30", december), { dateKey: "2026-11-30" });
+  assert.deepEqual(wsFirstShiftDateRequest("2026-12-07", december), { dateKey: "2026-12-07" });
+  assert.deepEqual(wsFirstShiftDateRequest("2026-11-01", december), { dateKey: "2026-11-01" }, "граница — 1-е прошлого месяца");
+  assert.match(wsFirstShiftDateRequest("", december).error, /Укажите дату первой смены/);
+  assert.match(wsFirstShiftDateRequest("2026-10-31", december).error, /с 1 ноября 2026 по 31 декабря 2026/);
+  assert.match(wsFirstShiftDateRequest("2027-01-01", december).error, /с 1 ноября 2026 по 31 декабря 2026/);
+});
+
+test("подтверждение первой смены: из прошлого месяца — прошлый месяц не меняется, из открытого — как раньше", () => {
+  const { wsFirstShiftConfirmText } = loadSchedule();
+  const previous = wsFirstShiftConfirmText("Анна", "2026-11-30", "2026-12-01");
+  assert.match(previous, /^Начать график Анна с 30 ноября 2026\?/);
+  assert.match(previous, /Прошлый месяц не меняется: смены по графику пересчитаются с 1 декабря 2026\./);
+  assert.match(previous, /ручные смены останутся/);
+  const current = wsFirstShiftConfirmText("Анна", "2026-12-07", "2026-12-01");
+  assert.match(current, /^Начать график Анна с 7 декабря 2026\?\n\nАвто-смены с этого дня пересчитаются заново\./);
+  assert.doesNotMatch(current, /Прошлый месяц/);
+});
+
+test("баннер первой смены: клик по дню или дата, в том числе в прошлом месяце", () => {
+  const admin = loadSchedule("admin");
+  const { year, month } = currentMonth();
+  Object.assign(admin.wsState, { grid: sampleGrid({ year, month }), year, month, mode: "edit", selectedUserId: 1, firstShiftUserId: 1 });
+  const html = admin.renderWorkScheduleContent();
+  const banner = html.match(/<div class="ws__banner"[\s\S]*?<\/div>/)?.[0] ?? "";
+  const range = admin.wsFirstShiftRange(year, month);
+  assert.match(banner, /Нажмите на день, с которого начинается график: <b>Анна<\/b>/);
+  assert.match(banner, /<form class="ws__banner-date" data-ws-first-shift-form novalidate>/);
+  assert.match(banner, /Цикл начался в прошлом месяце\? Дата первой смены/);
+  assert.match(banner, new RegExp(`<input type="date" name="first_shift" min="${range.min}" max="${range.max}" />`));
+  assert.match(banner, /<button class="primary-button" type="submit">Начать с этой даты<\/button>/);
+  assert.match(banner, /data-ws-first-shift-cancel/);
+  assert.match(stylesSource, /\.ws__banner-date input \{/);
+  assert.match(scheduleSource, /root\.querySelector\("\[data-ws-first-shift-form\]"\)\?\.addEventListener\("submit"/);
+});
+
+test("дата прошлого месяца из баннера уходит запросом первой смены, затем таблица перечитывается", async () => {
+  const schedule = loadScheduleWithApi();
+  const { year, month } = pickFirstShift(schedule);
+  const previous = schedule.wsShiftMonth(year, month, -1);
+  const lastDay = new Date(Date.UTC(previous.year, previous.month, 0)).getUTCDate();
+  const dateKey = schedule.wsDateKey(previous.year, previous.month, lastDay);
+  schedule.wsSubmitFirstShiftDate({ querySelector: () => ({ value: dateKey, focus() {} }) });
+  await settle();
+  assert.deepEqual(schedule.calls[0], {
+    path: "/work-schedule/1/first-shift?center_id=1",
+    method: "POST",
+    body: { work_date: dateKey },
+  });
+  assert.match(schedule.calls[1].path, new RegExp(`^/work-schedule/month\\?year=${year}&month=${month}&center_id=1$`));
+  assert.match(schedule.confirms[0], /Прошлый месяц не меняется/);
+  assert.deepEqual(schedule.toasts, [`График Анна начат с ${schedule.wsFormatDateLabel(dateKey)}.`]);
+  assert.equal(schedule.wsState.firstShiftUserId, null);
+});
+
+test("дата первой смены вне диапазона и отмена подтверждения запроса не шлют", async () => {
+  const early = loadScheduleWithApi();
+  pickFirstShift(early);
+  let focused = false;
+  early.wsSubmitFirstShiftDate({ querySelector: () => ({ value: "2000-01-01", focus: () => { focused = true; } }) });
+  await settle();
+  assert.equal(early.calls.length, 0);
+  assert.match(early.toasts[0], /^Первую смену можно поставить с 1 /);
+  assert.equal(focused, true, "курсор возвращается в поле даты");
+  assert.equal(early.wsState.firstShiftUserId, 1, "выбор первой смены не сброшен");
+
+  const cancelled = loadScheduleWithApi({ confirm: () => false });
+  const { year, month } = pickFirstShift(cancelled);
+  await cancelled.wsApplyFirstShift(1, cancelled.wsDateKey(year, month, 1));
+  assert.equal(cancelled.calls.length, 0);
+  assert.equal(cancelled.wsState.firstShiftUserId, 1);
+});
+
+test("клик по дню чужой строки при выборе первой смены называет того, кому ее ставят", async () => {
+  const schedule = loadScheduleWithApi();
+  const { year, month } = pickFirstShift(schedule);
+  await schedule.wsCellClick(2, schedule.wsDateKey(year, month, 3));
+  assert.deepEqual(schedule.toasts, ["Выберите день в строке: Анна."]);
+  assert.equal(schedule.calls.length, 0);
+  assert.equal(schedule.confirms.length, 0);
+
+  await schedule.wsCellClick(1, schedule.wsDateKey(year, month, 3));
+  assert.match(schedule.confirms[0], /Авто-смены с этого дня пересчитаются заново/);
+  assert.equal(schedule.calls[0].path, "/work-schedule/1/first-shift?center_id=1");
+  assert.deepEqual(schedule.calls[0].body, { work_date: schedule.wsDateKey(year, month, 3) });
 });
 
 test("график видят админ, врач и оператор; председатель и без роли — нет", () => {

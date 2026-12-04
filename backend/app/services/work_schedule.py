@@ -2,11 +2,12 @@
 
 У каждого медцентра свой график сотрудника (`staff_center_schedules`): шаблон (`2/2`, `3/3`, `4/4`,
 `5/2`, `6/1`), время смены и первая смена цикла. Дни (`staff_schedule_days`) записаны в том же медцентре.
-Шаблон задает только порядок: первая смена ставится кнопкой «Назначить первую смену»; если график
-сохранен без нее, она ставится на сегодня (`start_plan_if_missing`). Дальше дни считаются от первой
-смены без пропусков. «Создать график» заполняет пустые дни месяца в том же порядке, поэтому
-смена 31 числа и смена 1 числа идут подряд. Ручные записи (время, отгул, больничный, отпуск) шаблон
-не сдвигают. Если сотрудник в один день стоит сменой в двух медцентрах, оба дня помечаются как пересечение.
+Шаблон задает только порядок: первая смена ставится кнопкой «Назначить первую смену» (можно и днем
+прошлого месяца, если месяц начинается посреди цикла); если график сохранен без нее, она ставится
+на сегодня (`start_plan_if_missing`). Дальше дни считаются от первой смены без пропусков. «Создать
+график» заполняет пустые дни месяца в том же порядке, поэтому смена 31 числа и смена 1 числа идут
+подряд. Ручные записи (время, отгул, больничный, отпуск) шаблон не сдвигают. Если сотрудник в один
+день стоит сменой в двух медцентрах, оба дня помечаются как пересечение.
 """
 
 from calendar import monthrange
@@ -484,22 +485,35 @@ def generate_month(db: Session, center: Center, year: int, month: int, *, actor_
     return {"created": created, "users_without_start": sorted(missing)}
 
 
-def restart_pattern(db: Session, user: User, schedule: StaffCenterSchedule, work_date: date) -> int:
+def restart_pattern(
+    db: Session, user: User, schedule: StaffCenterSchedule, work_date: date, *, today: date | None = None
+) -> int:
     """«Назначить первую смену»: цикл медцентра начинается с work_date, авто-смены с этого дня пересчитываются.
 
-    Отгулы, больничные, отпуска и ручные смены остаются. Дни до work_date не меняются.
+    Первая смена может стоять и в прошлом месяце: месяц начинается посреди цикла (5/2 с понедельника,
+    а 1-е — вторник), и цикл начинают с понедельника прошлого месяца. Прошлые месяцы закрыты и не меняются:
+    авто-смены пересчитываются с work_date, но не раньше 1-го числа текущего месяца. Пересчитывается месяц,
+    с которого идет пересчет, и каждый месяц, где авто-смены уже стояли, — уже созданный следующий месяц
+    строится по новому циклу, а не пустеет. Отгулы, больничные, отпуска и ручные смены остаются.
+    Дни до work_date не меняются. Возвращает число поставленных смен.
     """
+    current = today or local_today()
+    rebuild_from = max(work_date, date(current.year, current.month, 1))
     schedule.schedule_anchor_date = work_date
-    db.execute(
-        delete(StaffScheduleDay).where(
-            StaffScheduleDay.user_id == user.id,
-            StaffScheduleDay.center_id == schedule.center_id,
-            StaffScheduleDay.source == "pattern",
-            StaffScheduleDay.work_date >= work_date,
-        )
+    rebuilt = (
+        StaffScheduleDay.user_id == user.id,
+        StaffScheduleDay.center_id == schedule.center_id,
+        StaffScheduleDay.source == "pattern",
+        StaffScheduleDay.work_date >= rebuild_from,
     )
-    _, last = month_bounds(work_date.year, work_date.month)
-    return fill_pattern_shifts(db, user, schedule, work_date, last)
+    built_days = db.execute(select(StaffScheduleDay.work_date).where(*rebuilt)).scalars().all()
+    db.execute(delete(StaffScheduleDay).where(*rebuilt))
+    months = {(rebuild_from.year, rebuild_from.month)} | {(day.year, day.month) for day in built_days}
+    created = 0
+    for year, month in sorted(months):
+        first, last = month_bounds(year, month)
+        created += fill_pattern_shifts(db, user, schedule, max(first, rebuild_from), last)
+    return created
 
 
 def _center_order(user: User) -> list[int]:

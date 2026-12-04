@@ -310,7 +310,7 @@ class ScheduleAuditTests(unittest.TestCase):
             self.assertEqual(len(self._entries(db, "first_shift")), 1)
 
     def test_first_shift_is_logged_with_the_previous_start(self):
-        with self.Session() as db:
+        with self.Session() as db, mock.patch("app.services.work_schedule.local_today", return_value=date(2026, 11, 7)):
             for work_date in (date(2026, 11, 3), date(2026, 11, 10)):
                 schedule_routes.start_first_shift(
                     user_id=self.boris_id,

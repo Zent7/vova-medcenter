@@ -7168,6 +7168,24 @@ body[data-page="dashboard"] .dashboard-table-head-scroll {
   color: var(--warn);
 }
 
+/* Дата первой смены в баннере: можно поставить и день прошлого месяца. */
+.ws__banner-date,
+.ws__banner-date label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.ws__banner-date input {
+  padding: 7px 8px;
+  border: 1px solid #aeb6bf;
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--text);
+  font: inherit;
+}
+
 .ws__selection {
   background: var(--accent-soft);
 }

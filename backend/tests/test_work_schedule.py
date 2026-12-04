@@ -11,6 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 from fastapi import BackgroundTasks, HTTPException
 from fastapi.routing import APIRoute
@@ -145,6 +146,13 @@ class WorkScheduleTests(unittest.TestCase):
         """Записи графика сотрудника в медцентре за ноябрь: {день: (вид, номер смены)}."""
         return {day.work_date.day: (day.kind, day.shift_no) for day in self._grid_row(db, login, code).days}
 
+    def _month_days(self, db, login: str, code: str, year: int, month: int) -> dict:
+        """Записи графика сотрудника в медцентре за любой месяц: {день: (вид, номер смены)}."""
+        grid = self._grid(db, "admin", code, year=year, month=month)
+        full_name = self._user(db, login).full_name
+        row = next(item for item in grid.rows if item.full_name == full_name)
+        return {day.work_date.day: (day.kind, day.shift_no) for day in row.days}
+
 
 class ShiftRulesTests(WorkScheduleTests):
     def test_night_shift_counts_through_midnight(self):
@@ -223,7 +231,9 @@ class MonthGenerationTests(WorkScheduleTests):
             service.generate_month(db, center, 2026, 11)
             service.put_absence(db, anna, center.id, [date(2026, 11, 5)], "vacation")
             db.commit()
-            created = service.restart_pattern(db, anna, self._schedule(db, "anna", "center-a"), date(2026, 11, 3))
+            created = service.restart_pattern(
+                db, anna, self._schedule(db, "anna", "center-a"), date(2026, 11, 3), today=date(2026, 11, 7)
+            )
             db.commit()
             self.assertGreater(created, 0)
             days = self._row_days(db, "anna", "center-a")
@@ -235,6 +245,81 @@ class MonthGenerationTests(WorkScheduleTests):
             self.assertEqual(days[6], ("shift", 4))
             self.assertNotIn(7, days)
             self.assertEqual(days[11], ("shift", 1))
+
+    def test_first_shift_in_the_previous_month_sets_the_cycle_and_keeps_that_month(self):
+        # 5/2 с понедельника, а 1 декабря 2026 — вторник: цикл начинают с понедельника 30 ноября.
+        with self.Session() as db:
+            anna = self._user(db, "anna")
+            center = self._center(db, "center-a")
+            schedule = self._schedule(db, "anna", "center-a")
+            service.generate_month(db, center, 2026, 11)
+            service.generate_month(db, center, 2026, 12)
+            service.put_absence(db, anna, center.id, [date(2026, 12, 9)], "vacation")
+            schedule.schedule_pattern = "5/2"
+            db.commit()
+            november = self._month_days(db, "anna", "center-a", 2026, 11)
+
+            created = service.restart_pattern(db, anna, schedule, date(2026, 11, 30), today=date(2026, 12, 4))
+            db.commit()
+
+            self.assertEqual(self._schedule(db, "anna", "center-a").schedule_anchor_date, date(2026, 11, 30))
+            # Ноябрь закрыт и не меняется: 30 ноября задает только начало цикла.
+            self.assertEqual(self._month_days(db, "anna", "center-a", 2026, 11), november)
+            december = self._month_days(db, "anna", "center-a", 2026, 12)
+            # 1–4 декабря (вт–пт) — смены 2–5 цикла, 5–6 — выходные, с понедельника 7-го цикл снова с первой смены.
+            self.assertEqual(
+                [december[day] for day in (1, 2, 3, 4)],
+                [("shift", 2), ("shift", 3), ("shift", 4), ("shift", 5)],
+            )
+            self.assertNotIn(5, december)
+            self.assertNotIn(6, december)
+            self.assertEqual(december[7], ("shift", 1))
+            self.assertEqual(december[9], ("vacation", None), "отпуск остается")
+            self.assertEqual(december[31], ("shift", 4))
+            # Смены старого цикла 4/4 в декабре заменены: стоят все 23 будня, кроме дня отпуска.
+            self.assertEqual(created, 22)
+            self.assertEqual(sum(kind == "shift" for kind, _ in december.values()), 22)
+
+    def test_first_shift_rebuilds_the_months_already_built(self):
+        with self.Session() as db:
+            anna = self._user(db, "anna")
+            center = self._center(db, "center-a")
+            for month in (11, 12):
+                service.generate_month(db, center, 2026, month)
+            db.commit()
+            service.restart_pattern(
+                db, anna, self._schedule(db, "anna", "center-a"), date(2026, 11, 3), today=date(2026, 11, 7)
+            )
+            db.commit()
+            december = self._month_days(db, "anna", "center-a", 2026, 12)
+            # Декабрь уже был построен — он пересчитан по циклу 4/4 от 3 ноября, а не стерт:
+            # 1–4 декабря отдых, 5 декабря снова первая смена (3 ноября + 32 дня).
+            for day in (1, 2, 3, 4, 9, 12):
+                self.assertNotIn(day, december)
+            self.assertEqual(december[5], ("shift", 1))
+            self.assertEqual(december[8], ("shift", 4))
+            self.assertEqual(december[29], ("shift", 1))
+            # Январь не строили: он остается пустым до «Создать график».
+            self.assertEqual(self._month_days(db, "anna", "center-a", 2027, 1), {})
+
+    def test_first_shift_route_takes_a_day_of_the_previous_month(self):
+        with self.Session() as db, mock.patch.object(service, "local_today", return_value=date(2026, 12, 4)):
+            result = routes.start_first_shift(
+                user_id=self._user(db, "anna").id,
+                payload=WorkScheduleFirstShift(work_date=date(2026, 11, 30)),
+                background_tasks=BackgroundTasks(),
+                center_id=self._center(db, "center-a").id,
+                admin=self._user(db, "admin"),
+                db=db,
+            )
+            self.assertEqual(self._schedule(db, "anna", "center-a").schedule_anchor_date, date(2026, 11, 30))
+            # 4/4 от 30 ноября: 1–3 декабря — смены 2–4, 4–7 — отдых; ноябрь не тронут.
+            december = self._month_days(db, "anna", "center-a", 2026, 12)
+            self.assertEqual([december[day] for day in (1, 2, 3)], [("shift", 2), ("shift", 3), ("shift", 4)])
+            self.assertNotIn(4, december)
+            self.assertEqual(december[8], ("shift", 1))
+            self.assertEqual(result.changed, sum(kind == "shift" for kind, _ in december.values()))
+            self.assertEqual(self._month_days(db, "anna", "center-a", 2026, 11), {})
 
     def test_first_shift_needs_a_schedule_in_this_center(self):
         with self.Session() as db:

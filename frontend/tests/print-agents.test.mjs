@@ -143,7 +143,7 @@ test("index.html грузит print-agents.js между журналом и app
   const app = indexSource.indexOf("app.js?v=");
   assert.ok(journal > 0 && agents > journal, "print-agents.js идет после audit-journal.js");
   assert.ok(agents < app, "print-agents.js идет до app.js");
-  assert.match(indexSource, /styles\.css\?v=20261201-print-agents-v1/);
+  assert.match(indexSource, /styles\.css\?v=20261204-first-shift-previous-month-v1/);
 });
 
 test("стили страницы объявлены", () => {
