@@ -24,6 +24,9 @@ BLANK_STATUS_SPOILED = "spoiled"
 BLANK_STATUS_CANCELLED = "cancelled"
 BLANK_STATUSES = (BLANK_STATUS_FREE, BLANK_STATUS_ISSUED, BLANK_STATUS_SPOILED, BLANK_STATUS_CANCELLED)
 
+# Длина названия пачки: ФИО оператора или место хранения пачки.
+BLANK_BATCH_PART_NAME_MAX_LENGTH = 120
+
 # Стартовый набор типов номерных бланков.
 BLANK_TYPE_DRIVER_MEDICAL_CERTIFICATE = "driver_medical_certificate"
 BLANK_TYPE_GIMS_MEDICAL_CERTIFICATE = "gims_medical_certificate"
@@ -139,5 +142,8 @@ class BlankBatchPart(TimestampMixin, Base):
     part_no: Mapped[int] = mapped_column(Integer)
     number_from: Mapped[int] = mapped_column(Integer)
     number_to: Mapped[int] = mapped_column(Integer)
+    # Название, присвоенное пачке: чья она или где лежит («Иванова», «Кабинет 2»).
+    # По нему оператор находит свою пачку при печати. NULL — названия нет, пачка «Пачка N».
+    name: Mapped[str | None] = mapped_column(String(BLANK_BATCH_PART_NAME_MAX_LENGTH), nullable=True)
 
     __table_args__ = (UniqueConstraint("batch_id", "part_no", name="uq_blank_batch_parts_batch_no"),)

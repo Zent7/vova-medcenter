@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.blank_form import (
+    BLANK_BATCH_PART_NAME_MAX_LENGTH,
     BLANK_STATUS_CANCELLED,
     BLANK_STATUS_FREE,
     BLANK_STATUS_ISSUED,
@@ -129,6 +130,14 @@ class BlankRangeInvalidError(BlankServiceError):
 
 class BlankPartsExistError(BlankServiceError):
     """Партия уже разбита на пачки."""
+
+
+class BlankPartNotFoundError(BlankServiceError):
+    """Пачки нет: её удалили вместе с партией или очисткой бланков."""
+
+
+class BlankPartNameInvalidError(BlankServiceError):
+    """Название пачки не подходит: слишком длинное."""
 
 
 class BlankNotFreeError(BlankServiceError):
@@ -403,18 +412,35 @@ def create_batch(
     return batch
 
 
+def normalize_batch_part_name(value: str | None) -> str | None:
+    """Название пачки одной строкой без лишних пробелов; пустое значит «без названия»."""
+
+    if value is None:
+        return None
+    cleaned = " ".join("".join(char if char.isprintable() else " " for char in str(value)).split())
+    if not cleaned:
+        return None
+    if len(cleaned) > BLANK_BATCH_PART_NAME_MAX_LENGTH:
+        raise BlankPartNameInvalidError(
+            f"Название пачки длиннее {BLANK_BATCH_PART_NAME_MAX_LENGTH} символов. Сократите его"
+        )
+    return cleaned
+
+
 def split_batch_into_parts(
     db: Session,
     *,
     batch_id: int,
     pack_size: int | None = None,
     ranges: list[tuple[int, int]] | None = None,
+    names: list[str | None] | None = None,
     user_id: int | None,
 ) -> list[BlankBatchPart]:
     """Разбивает всю партию по заданным диапазонам или размеру пачки.
 
     Пачка — непрерывный диапазон: первый оператор берёт 1–500, второй 501–1000 и т.д.
     Разбить партию можно один раз: иначе пачки пересекутся с уже выданными номерами.
+    ``names`` — названия пачек по порядку диапазонов; пустое название оставляет пачку без него.
     """
 
     # Два оператора могут нажать кнопку одновременно. Блокировка партии
@@ -457,14 +483,18 @@ def split_batch_into_parts(
         expected_from = number_to + 1
     if not range_specs or expected_from != batch.number_to + 1:
         raise BlankRangeInvalidError("Распределите между пачками все номера партии")
+    if names is not None and len(names) != len(range_specs):
+        raise BlankPartNameInvalidError("Названий пачек должно быть столько же, сколько пачек")
+    part_names = [normalize_batch_part_name(name) for name in names] if names is not None else [None] * len(range_specs)
 
     parts: list[BlankBatchPart] = []
-    for number_from, number_to in range_specs:
+    for (number_from, number_to), part_name in zip(range_specs, part_names):
         part = BlankBatchPart(
             batch_id=batch.id,
             part_no=len(parts) + 1,
             number_from=number_from,
             number_to=number_to,
+            name=part_name,
         )
         db.add(part)
         db.flush()
@@ -479,6 +509,13 @@ def split_batch_into_parts(
         )
         parts.append(part)
 
+    payload: dict[str, object] = {
+        "pack_size": pack_size,
+        "parts": len(parts),
+        "ranges": [{"number_from": start, "number_to": end} for start, end in range_specs],
+    }
+    if any(part_names):
+        payload["names"] = part_names
     write_audit_log(
         db,
         entity_type="blank_batch",
@@ -486,13 +523,45 @@ def split_batch_into_parts(
         action="split_parts",
         user_id=user_id or 1,
         center_id=batch.center_id,
-        payload_json={
-            "pack_size": pack_size,
-            "parts": len(parts),
-            "ranges": [{"number_from": start, "number_to": end} for start, end in range_specs],
-        },
+        payload_json=payload,
     )
     return parts
+
+
+def get_batch_part(db: Session, part_id: int) -> tuple[BlankBatchPart, BlankBatch]:
+    """Пачка вместе с её партией; удалённой партии пачек тоже нет."""
+
+    part = db.get(BlankBatchPart, part_id)
+    batch = db.get(BlankBatch, part.batch_id) if part is not None else None
+    if part is None or batch is None or batch.deleted_at is not None:
+        raise BlankPartNotFoundError("Пачка не найдена. Обновите страницу")
+    return part, batch
+
+
+def rename_batch_part(db: Session, *, part_id: int, name: str | None, user_id: int | None) -> BlankBatchPart:
+    """Присваивает пачке название, меняет его или убирает, если название пустое.
+
+    Номера пачки, её остатки и выбор пачки операторами не меняются: название только
+    помогает найти свою пачку в списке «Пачка оператора».
+    """
+
+    part, batch = get_batch_part(db, part_id)
+    new_name = normalize_batch_part_name(name)
+    old_name = part.name
+    if new_name == old_name:
+        return part
+    part.name = new_name
+    db.flush()
+    write_audit_log(
+        db,
+        entity_type="blank_batch_part",
+        entity_id=part.id,
+        action="rename",
+        user_id=user_id or 1,
+        center_id=batch.center_id,
+        payload_json={"batch_id": batch.id, "part_no": part.part_no, "old_name": old_name, "name": new_name},
+    )
+    return part
 
 
 def list_batch_parts_with_counts(db: Session, batch_ids: Iterable[int]) -> dict[int, list[dict[str, object]]]:
@@ -526,6 +595,7 @@ def list_batch_parts_with_counts(db: Session, batch_ids: Iterable[int]) -> dict[
             {
                 "id": part.id,
                 "part_no": part.part_no,
+                "name": part.name,
                 "number_from": part.number_from,
                 "number_to": part.number_to,
                 "free_count": part_counts.get(BLANK_STATUS_FREE, 0),

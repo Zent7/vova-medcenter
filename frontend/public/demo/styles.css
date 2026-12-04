@@ -618,6 +618,10 @@ body[data-page="blanks"] .blanks-page__actions {
   overflow-wrap: anywhere;
 }
 
+.blank-pack-card__name {
+  justify-self: start;
+}
+
 .blank-split-form .visit-form__actions {
   flex-wrap: wrap;
   gap: 8px;
@@ -642,6 +646,10 @@ body[data-page="blanks"] .blanks-page__actions {
 .blank-split-range legend {
   font-weight: 700;
   padding: 0 4px;
+}
+
+.blank-split-range__name {
+  grid-column: 1 / -1;
 }
 
 .tabs {

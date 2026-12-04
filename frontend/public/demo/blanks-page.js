@@ -1,5 +1,7 @@
 (function () {
   const NUMBER_ONLY_RE = /^\d+$/;
+  // Как BLANK_BATCH_PART_NAME_MAX_LENGTH на бэкенде.
+  const PACK_NAME_MAX_LENGTH = 120;
 
   function esc(value) {
     return window.escapeHtml ? window.escapeHtml(value) : String(value ?? "");
@@ -392,6 +394,12 @@
     `;
   }
 
+  // Номер пачки и присвоенное ей название: «Пачка 2 «Иванова»». Текст без экранирования.
+  function packTitle(part, name = part?.name) {
+    const cleanName = String(name || "").trim();
+    return `Пачка ${Number(part?.part_no)}${cleanName ? ` «${cleanName}»` : ""}`;
+  }
+
   // Пачки партии: каждый оператор берёт свою. Пока партия не разбита, предлагаем разбить.
   function renderBatchPartsCell(item) {
     const parts = Array.isArray(item.parts) ? item.parts : [];
@@ -403,7 +411,7 @@
     return parts
       .map(
         (part) => `
-          <div>Пачка ${Number(part.part_no)}: ${esc(item.series || "")}${String(part.number_from).padStart(width, "0")}–${esc(item.series || "")}${String(part.number_to).padStart(width, "0")}
+          <div>${esc(packTitle(part))}: ${esc(item.series || "")}${String(part.number_from).padStart(width, "0")}–${esc(item.series || "")}${String(part.number_to).padStart(width, "0")}
             · своб. ${Number(part.free_count || 0)}, выдано ${Number(part.issued_count || 0)}</div>
         `,
       )
@@ -465,7 +473,7 @@
         <label class="field"><span>На сколько пачек разбить</span>
           <input name="pack_count" type="number" min="1" max="1000" step="1" value="3" inputmode="numeric" required />
         </label>
-        <p class="muted">Программа предложит равные пачки. У каждой можно изменить первый и последний номер. Вводите только номера, без серии.</p>
+        <p class="muted">Программа предложит равные пачки. У каждой можно изменить первый и последний номер и присвоить название, например фамилию оператора. Вводите только номера, без серии.</p>
         <div data-split-ranges class="blank-split-ranges"></div>
         <div data-split-preview class="blank-split-preview" aria-live="polite"></div>
         <p class="muted">Разбить партию можно один раз. Уже выданные номера и история сохраняются.</p>
@@ -484,6 +492,8 @@
     const errorBox = form.querySelector("[data-split-error]");
     let saving = false;
     let ranges = [];
+    // Названия хранятся по номеру пачки и переживают пересчёт диапазонов.
+    const names = [];
     const getSelection = () => ({
       batch: batches.find((item) => Number(item.id) === Number(batchSelect.value)),
       count: Number(countInput.value),
@@ -498,7 +508,7 @@
       const indexes = ranges.length <= 4 ? ranges.map((_, i) => i) : [0, 1, 2, ranges.length - 1];
       indexes.forEach((i) => {
         if (i > 2 && ranges.length > 4) lines.push("…");
-        lines.push(`Пачка ${i + 1}: ${rangeLabel(batch, ranges[i].number_from, ranges[i].number_to)}`);
+        lines.push(`${packTitle({ part_no: i + 1 }, names[i])}: ${rangeLabel(batch, ranges[i].number_from, ranges[i].number_to)}`);
       });
       preview.textContent = lines.join("\n");
     };
@@ -510,6 +520,7 @@
           <legend>Пачка ${index + 1}</legend>
           <label class="field"><span>Номер с</span><input value="${String(range.number_from).padStart(batch.number_width || 6, "0")}" data-split-index="${index}" data-split-boundary="number_from" inputmode="numeric" pattern="[0-9]+" required /></label>
           <label class="field"><span>Номер по</span><input value="${String(range.number_to).padStart(batch.number_width || 6, "0")}" data-split-index="${index}" data-split-boundary="number_to" inputmode="numeric" pattern="[0-9]+" required /></label>
+          <label class="field blank-split-range__name"><span>Название (необязательно)</span><input value="${esc(names[index] || "")}" data-split-index="${index}" data-split-name maxlength="${PACK_NAME_MAX_LENGTH}" placeholder="Например: Иванова" autocomplete="off" /></label>
         </fieldset>`).join("");
       errorBox.hidden = true;
       updatePreview();
@@ -527,6 +538,12 @@
     countInput.addEventListener("input", regenerateRanges);
     rangesHost.addEventListener("input", (event) => {
       const index = Number(event.target.dataset.splitIndex);
+      if (event.target.dataset.splitName !== undefined) {
+        if (!ranges[index]) return;
+        names[index] = event.target.value;
+        updatePreview();
+        return;
+      }
       const boundary = event.target.dataset.splitBoundary;
       if (!ranges[index] || !["number_from", "number_to"].includes(boundary)) return;
       const value = event.target.value.trim();
@@ -549,9 +566,14 @@
       errorBox.hidden = true;
       const controls = [...form.querySelectorAll("input, select, button")];
       controls.forEach((control) => { control.disabled = true; });
+      // Название уходит только у тех пачек, которым его присвоили.
+      const parts = ranges.map((range, index) => {
+        const name = String(names[index] || "").trim();
+        return name ? { ...range, name } : range;
+      });
       try {
         await window.apiRequest(`/blanks/batches/${Number(batch.id)}/parts`, {
-          method: "POST", body: JSON.stringify({ parts: ranges }),
+          method: "POST", body: JSON.stringify({ parts }),
         });
         if (document.getElementById("blankBatchSplitForm") === form) window.closeActionModal();
         window.showToast?.("Партия разбита на пачки. При печати выберите свою пачку в списке «Пачка оператора».");
@@ -827,18 +849,79 @@
       return '<article class="card"><h3>Пачки бланков</h3><p class="muted">В этом медцентре пачек пока нет. Нажмите «Разбить на пачки», выберите партию и размер пачки.</p></article>';
     }
     return `<article class="card"><h3>Пачки бланков</h3>
-      <p class="muted">При печати выберите свою пачку в списке «Пачка оператора». Здесь показаны все пачки текущего медцентра, включая закончившиеся.</p>
+      <p class="muted">При печати выберите свою пачку в списке «Пачка оператора». Присвойте пачке название, например фамилию оператора, и её будет легко найти в этом списке. Здесь показаны все пачки текущего медцентра, включая закончившиеся.</p>
       <div class="blank-packs-list">${batches.flatMap((batch) => batch.parts.map((part) => {
         const width = batch.number_width || 6;
         const range = `${batch.series || ""}${String(part.number_from).padStart(width, "0")}–${batch.series || ""}${String(part.number_to).padStart(width, "0")}`;
         return `<section class="blank-pack-card">
-          <strong>Пачка ${Number(part.part_no)} · ${esc(getFormTypeName(batch))}</strong>
+          <strong>${esc(packTitle(part))} · ${esc(getFormTypeName(batch))}</strong>
           <span>${esc(range)}</span>
           <span class="muted">Партия ${Number(batch.id)} · ${batch.series ? `серия ${esc(batch.series)}` : "без серии"}</span>
           <span>Свободно: <strong>${Number(part.free_count || 0)}</strong> · Выдано: ${Number(part.issued_count || 0)}</span>
           ${batch.comment ? `<span class="muted">${esc(batch.comment)}</span>` : ""}
+          <button type="button" class="ghost-button blank-pack-card__name" data-blank-pack-name="${Number(part.id)}" data-blank-pack-batch="${Number(batch.id)}">${part.name ? "Изменить название" : "Присвоить название"}</button>
         </section>`;
       })).join("")}</div></article>`;
+  }
+
+  // Название пачки: присвоить, изменить или убрать (пустое поле).
+  function openPackNameForm(batchId, partId) {
+    const batch = (window.data?.blanksBatches || []).find((item) => Number(item.id) === Number(batchId));
+    const part = (batch?.parts || []).find((item) => Number(item.id) === Number(partId));
+    if (!batch || !part) {
+      window.showToast?.("Пачка не найдена. Нажмите «Обновить».");
+      return;
+    }
+    const width = batch.number_width || 6;
+    const range = `${batch.series || ""}${String(part.number_from).padStart(width, "0")}–${batch.series || ""}${String(part.number_to).padStart(width, "0")}`;
+    window.openActionModal(part.name ? "Изменить название пачки" : "Присвоить название пачке", `
+      <form id="blankPackNameForm" class="blank-split-form">
+        <p><strong>${esc(packTitle(part, ""))}</strong> · ${esc(getFormTypeName(batch))} · ${esc(range)}</p>
+        <label class="field"><span>Название пачки</span>
+          <input name="pack_name" type="text" maxlength="${PACK_NAME_MAX_LENGTH}" value="${esc(part.name || "")}" placeholder="Например: Иванова или Кабинет 2" autocomplete="off" />
+        </label>
+        <p class="muted">По названию оператор найдёт свою пачку в списке «Пачка оператора» при печати. Номера пачки не меняются. Чтобы убрать название, очистите поле.</p>
+        <div data-pack-name-error class="form-error" role="alert" hidden></div>
+        <div class="visit-form__actions">
+          <button type="button" class="ghost-button" data-pack-name-cancel>Отмена</button>
+          <button type="submit" class="primary-button">Сохранить</button>
+        </div>
+      </form>`, "modal--blank-split");
+    const form = document.getElementById("blankPackNameForm");
+    if (!form) return;
+    const input = form.elements.pack_name;
+    const errorBox = form.querySelector("[data-pack-name-error]");
+    let saving = false;
+    form.querySelector("[data-pack-name-cancel]").addEventListener("click", () => window.closeActionModal());
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (saving) return;
+      const name = String(input.value || "").trim();
+      saving = true;
+      errorBox.hidden = true;
+      const controls = [...form.querySelectorAll("input, button")];
+      controls.forEach((control) => { control.disabled = true; });
+      try {
+        const saved = await window.apiRequest(`/blanks/batches/${Number(batch.id)}/parts/${Number(part.id)}`, {
+          method: "PATCH", body: JSON.stringify({ name: name || null }),
+        });
+        if (document.getElementById("blankPackNameForm") === form) window.closeActionModal();
+        window.showToast?.(saved?.name
+          ? `${packTitle(part, "")}: название «${saved.name}» сохранено`
+          : `${packTitle(part, "")}: название убрано`);
+        await loadBlanksData({ force: true });
+      } catch (error) {
+        errorBox.textContent = window.humanizeApiError
+          ? window.humanizeApiError(error, "Не удалось сохранить название пачки")
+          : String(error?.message || error);
+        errorBox.hidden = false;
+      } finally {
+        saving = false;
+        controls.forEach((control) => { control.disabled = false; });
+      }
+    });
+    input.focus();
+    input.select?.();
   }
 
   function renderActiveTab() {
@@ -1108,6 +1191,12 @@
 
     document.querySelectorAll("[data-blank-split]").forEach((button) => {
       button.addEventListener("click", () => openBatchSplitForm(Number(button.dataset.blankSplit)));
+    });
+
+    document.querySelectorAll("[data-blank-pack-name]").forEach((button) => {
+      button.addEventListener("click", () =>
+        openPackNameForm(Number(button.dataset.blankPackBatch), Number(button.dataset.blankPackName)),
+      );
     });
 
     document.querySelectorAll("[data-blank-spoil]").forEach((button) => {

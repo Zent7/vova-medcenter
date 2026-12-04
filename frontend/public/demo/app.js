@@ -11636,13 +11636,19 @@ async function loadDriverFlowBatchParts(flowState) {
   }
 }
 
+// Номер пачки и присвоенное ей название («Пачка 2 «Иванова»»): по названию оператор находит свою.
+function formatBlankBatchPartTitle(part) {
+  const name = String(part?.name || "").trim();
+  return `Пачка ${Number(part?.part_no)}${name ? ` «${name}»` : ""}`;
+}
+
 function renderDriverFlowBatchPartOptions(flowState) {
   const selectedId = getDriverFlowBatchPartId(flowState);
   return `<option value="" ${!selectedId ? "selected" : ""}>Выберите свою пачку</option>` + flowState.batchParts
     .map((part) => {
       const width = part.width || 6;
       const range = `${String(part.number_from).padStart(width, "0")}–${String(part.number_to).padStart(width, "0")}`;
-      const label = `Пачка ${part.part_no}: ${range} · ${part.series || "без серии"} · свободно ${Number(part.free_count || 0)} · партия ${part.batchId}`;
+      const label = `${formatBlankBatchPartTitle(part)}: ${range} · ${part.series || "без серии"} · свободно ${Number(part.free_count || 0)} · партия ${part.batchId}`;
       return `<option value="${Number(part.id)}" ${Number(part.id) === selectedId ? "selected" : ""}>${escapeHtml(label)}</option>`;
     }).join("");
 }
@@ -11655,7 +11661,7 @@ function renderDriverFlowBatchControls(flowState, selectId = "driverBatchPart", 
   const parts = flowState.batchParts || [];
   const selected = parts.find((part) => Number(part.id) === getDriverFlowBatchPartId(flowState));
   const summary = selected
-    ? `Пачка ${Number(selected.part_no)}: ${String(selected.number_from).padStart(selected.width || 6, "0")}–${String(selected.number_to).padStart(selected.width || 6, "0")}. Свободно: ${Number(selected.free_count || 0)}, выдано: ${Number(selected.issued_count || 0)}.`
+    ? `${formatBlankBatchPartTitle(selected)}: ${String(selected.number_from).padStart(selected.width || 6, "0")}–${String(selected.number_to).padStart(selected.width || 6, "0")}. Свободно: ${Number(selected.free_count || 0)}, выдано: ${Number(selected.issued_count || 0)}.`
     : "Выберите свою пачку. Следующий номер будет взят только из её диапазона.";
   return `<div class="driver-print-classic__caption">Пачка оператора:</div>
     <select id="${selectId}" aria-label="Пачка оператора" class="driver-print-classic__input" ${disabled || !parts.length ? "disabled" : ""}>

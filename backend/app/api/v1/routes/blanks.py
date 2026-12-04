@@ -8,6 +8,7 @@ from app.models.center import Center
 from app.models.user import User
 from app.schemas.blank_form import (
     BlankBatchCreate,
+    BlankBatchPartNameUpdate,
     BlankBatchPartRead,
     BlankBatchPartSplitRequest,
     BlankBatchRead,
@@ -23,6 +24,8 @@ from app.schemas.blank_form import (
 )
 from app.services.blank_forms import (
     BlankNotFreeError,
+    BlankPartNameInvalidError,
+    BlankPartNotFoundError,
     BlankPartsExistError,
     BlankRangeInvalidError,
     BlankRangeOverlapError,
@@ -32,6 +35,7 @@ from app.services.blank_forms import (
     create_auto_number_form,
     create_batch,
     enrich_form_for_read,
+    get_batch_part,
     get_form_by_printed_number,
     get_next_free_form,
     is_paper_certificate_series,
@@ -43,6 +47,7 @@ from app.services.blank_forms import (
     list_forms_page,
     manual_pick_form,
     release_form,
+    rename_batch_part,
     resolve_blank_type_for_series,
     split_batch_into_parts,
     spoil_form,
@@ -157,12 +162,13 @@ def split_batch_endpoint(
             batch_id=batch_id,
             pack_size=payload.pack_size,
             ranges=[(part.number_from, part.number_to) for part in payload.parts] if payload.parts is not None else None,
+            names=[part.name for part in payload.parts] if payload.parts is not None else None,
             user_id=current_user.id,
         )
     except BlankPartsExistError as exc:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-    except BlankRangeInvalidError as exc:
+    except (BlankRangeInvalidError, BlankPartNameInvalidError) as exc:
         db.rollback()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except BlankServiceError as exc:
@@ -172,6 +178,34 @@ def split_batch_endpoint(
     db.commit()
     parts = list_batch_parts_with_counts(db, [batch_id]).get(batch_id, [])
     return [BlankBatchPartRead(**part) for part in parts]
+
+
+@router.patch("/batches/{batch_id}/parts/{part_id}", response_model=BlankBatchPartRead)
+def rename_batch_part_endpoint(
+    batch_id: int,
+    part_id: int,
+    payload: BlankBatchPartNameUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> BlankBatchPartRead:
+    """Присваивает пачке название, меняет его или убирает (пустое название)."""
+
+    try:
+        part, batch = get_batch_part(db, part_id)
+    except BlankPartNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    if part.batch_id != batch_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пачка не найдена. Обновите страницу")
+    _check_center_access(current_user, batch.center_id)
+    try:
+        rename_batch_part(db, part_id=part_id, name=payload.name, user_id=current_user.id)
+    except BlankPartNameInvalidError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    db.commit()
+    parts = list_batch_parts_with_counts(db, [batch_id]).get(batch_id, [])
+    return next(BlankBatchPartRead(**item) for item in parts if item["id"] == part_id)
 
 
 @router.get("/forms", response_model=list[BlankFormRead])

@@ -37,6 +37,8 @@ class BlankBatchCreate(BlankBatchBase):
 class BlankBatchPartRange(BaseModel):
     number_from: int = Field(ge=0, strict=True)
     number_to: int = Field(ge=0, strict=True)
+    # Необязательное название пачки («Иванова», «Кабинет 2»).
+    name: str | None = None
 
 
 class BlankBatchPartSplitRequest(BaseModel):
@@ -51,9 +53,15 @@ class BlankBatchPartSplitRequest(BaseModel):
         return self
 
 
+class BlankBatchPartNameUpdate(BaseModel):
+    # Пустая строка или null убирает название: пачку снова зовут «Пачка N».
+    name: str | None
+
+
 class BlankBatchPartRead(BaseModel):
     id: int
     part_no: int
+    name: str | None = None
     number_from: int
     number_to: int
     free_count: int = 0

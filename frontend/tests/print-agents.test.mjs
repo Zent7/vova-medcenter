@@ -143,7 +143,9 @@ test("index.html грузит print-agents.js между журналом и app
   const app = indexSource.indexOf("app.js?v=");
   assert.ok(journal > 0 && agents > journal, "print-agents.js идет после audit-journal.js");
   assert.ok(agents < app, "print-agents.js идет до app.js");
-  assert.match(indexSource, /styles\.css\?v=20261204-first-shift-previous-month-v1/);
+  // Токен растёт с каждой правкой стилей; он не может быть старше стилей печатных агентов.
+  const stylesToken = indexSource.match(/styles\.css\?v=(\d{8})[\w-]*/)?.[1] || "";
+  assert.ok(stylesToken >= "20261201", `токен styles.css старше стилей печатных агентов: ${stylesToken}`);
 });
 
 test("стили страницы объявлены", () => {
