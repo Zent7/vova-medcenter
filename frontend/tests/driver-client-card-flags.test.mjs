@@ -80,6 +80,49 @@ test("an empty client card leaves the chairman's own marks alone", async () => {
   assert.equal(syncedExams[0].fields.restrictionAM, false);
 });
 
+test("a limitation cleared in the client card leaves the driver chairman card before printing", async () => {
+  const chairmanExam = {
+    id: "exam-limits",
+    clientId: 7,
+    visitId: "encounter-3",
+    doctorRoleId: "chairman",
+    isCompleted: true,
+    fields: { indicationManual: true, restrictionAM: true, restrictionBBE: true, restrictionNoLegs: true },
+  };
+  const { context, syncedExams } = buildContext(chairmanExam, {
+    indications: [],
+    limitations: ["Категории B, BE, B1"],
+  });
+
+  await context.prepareDocuments({ id: 7 }, { id: "encounter-3" });
+
+  assert.equal(syncedExams[0].fields.restrictionAM, false);
+  assert.equal(syncedExams[0].fields.restrictionBBE, true);
+  assert.equal(syncedExams[0].fields.restrictionCCE, false);
+  assert.equal(syncedExams[0].fields.restrictionNoLegs, true);
+  assert.equal(syncedExams[0].fields.indicationManual, true);
+});
+
+test("tractor printing keeps the chairman's own limitations", async () => {
+  const chairmanExam = {
+    id: "tractor-limits",
+    clientId: 7,
+    visitId: "encounter-3",
+    doctorRoleId: "chairman",
+    isCompleted: true,
+    fields: { restrictionAM: true },
+  };
+  const { context, syncedExams } = buildContext(
+    chairmanExam,
+    { indications: [], limitations: [] },
+    { type: "tractor", printMode: "document" },
+  );
+
+  await context.prepareDocuments({ id: 7 }, { id: "encounter-3" });
+
+  assert.equal(syncedExams[0].fields.restrictionAM, true);
+});
+
 test("revocation can be set and cleared on a saved chairman card before printing", async () => {
   for (const revoked of [true, false]) {
     const chairmanExam = {

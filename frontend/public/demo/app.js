@@ -2196,6 +2196,21 @@ function mergeDriverDetailFlagsIntoChairmanFields(fields = {}, detail = {}) {
   return merged;
 }
 
+// В водительской карточке председателя нет колонки «Ограничения»: AM, B BE и
+// C CE оператор отмечает в карточке клиента, и председатель берёт их оттуда как
+// есть. Слияние выше только добавляет отметки клиента, поэтому без замены снятое
+// оператором ограничение так и печаталось бы на обороте справки и уходило в МИАЦ.
+const DRIVER_CLIENT_CARD_LIMITATION_FIELDS = ["restrictionAM", "restrictionBBE", "restrictionCCE"];
+
+function carryDriverLimitationsFromDetail(fields = {}, detail = {}) {
+  const limitations = detail.limitations;
+  if (!Array.isArray(limitations)) return fields;
+  const carried = Object.fromEntries(
+    DRIVER_CLIENT_CARD_LIMITATION_FIELDS.map((field) => [field, hasDriverLimitationSelection(limitations, field)]),
+  );
+  return Object.entries(carried).every(([field, value]) => fields[field] === value) ? fields : { ...fields, ...carried };
+}
+
 function applyDriverSelectionsToChairmanFields(fields = {}, detail = {}, visit = null) {
   const sourceCategories = Array.isArray(detail.categories) ? detail.categories : [];
   const categories = normalizeDriverCategories(sourceCategories);
@@ -5508,10 +5523,14 @@ function getOrCreateDoctorExam(clientId, visitId, doctorRoleId, options = {}) {
   let exam = getDoctorExam(clientId, visitId, doctorRoleId);
   if (exam) {
     if (doctorRoleId === "chairman") {
-      const nextFields = carryLicenseRevocationFromVisit(
+      let nextFields = carryLicenseRevocationFromVisit(
         applyCertificateDefaultsToChairmanFields(exam.fields || {}, visit),
         visit,
       );
+      // Иначе сохранение карточки председателя вернуло бы клиенту снятое ограничение.
+      if (visit && getChairmanFormConfigForVisit(visit).printMode === "driver-flow") {
+        nextFields = carryDriverLimitationsFromDetail(nextFields, getDriverDetailFromVisit(visit));
+      }
       if (JSON.stringify(nextFields) !== JSON.stringify(exam.fields || {})) {
         exam.fields = nextFields;
         exam.updatedAt = new Date().toISOString();
@@ -5602,15 +5621,20 @@ async function prepareVisitDoctorExamsForDocuments(client, visit) {
       !suppressedRoles.has(String(exam.doctorRoleId || "").trim()),
   );
   const chairmanExam = exams.find((exam) => String(exam.doctorRoleId || "") === "chairman");
-  if (chairmanExam && (getChairmanFormInfo(visit, client).printMode === "driver-flow" || getChairmanFormInfo(visit, client).type === "tractor")) {
+  const chairmanPrintMode = chairmanExam ? getChairmanFormInfo(visit, client).printMode : "";
+  if (chairmanExam && (chairmanPrintMode === "driver-flow" || getChairmanFormInfo(visit, client).type === "tractor")) {
     const driverDetail = getDriverDetailFromVisit(visit);
     // Показания и ограничения оператор отмечает в карточке клиента. Сохранённую
     // карточку председателя нельзя переписывать целиком — его отметки останутся,
     // а отметки клиента к ним добавятся, иначе на обороте печатается «не
-    // установлено» при заполненной карточке клиента.
-    const nextFields = chairmanExam.isCompleted
+    // установлено» при заполненной карточке клиента. Ограничения водительской
+    // справки председатель не отмечает: их берём из карточки клиента как есть.
+    const mergedFields = chairmanExam.isCompleted
       ? mergeDriverDetailFlagsIntoChairmanFields(chairmanExam.fields || {}, driverDetail)
       : applyDriverSelectionsToChairmanFields(chairmanExam.fields || {}, driverDetail, visit);
+    const nextFields = chairmanPrintMode === "driver-flow"
+      ? carryDriverLimitationsFromDetail(mergedFields, driverDetail)
+      : mergedFields;
     if (JSON.stringify(nextFields) !== JSON.stringify(chairmanExam.fields || {})) {
       chairmanExam.fields = nextFields;
       chairmanExam.updatedAt = new Date().toISOString();

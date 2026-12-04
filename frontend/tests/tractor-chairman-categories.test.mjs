@@ -89,8 +89,10 @@ test("окно председателя рисует тракторные гал
   assert.match(modalSource, /chairmanType === "tractor"\s*\?\s*window\.getChairmanTractorCategoryChecks\?\.\(fields\)/);
 });
 
-test("в окне председателя 071у нет колонки ограничений, а у водительской она остаётся", () => {
-  assert.match(modalSource, /\$\{chairmanType === "tractor" \? "" : `\s*<div class="chairman-column">\s*<div class="chairman-column-title">Ограничения:<\/div>/);
+// С декабря 2026 колонки нет и у водительской комиссии: см. driver-chairman-card-fields.test.mjs.
+test("в окне председателя 071у нет колонки ограничений", () => {
+  assert.match(modalSource, /const showDriverRestrictions = !isDriverChairmanFlow && chairmanType !== "tractor";/);
+  assert.match(modalSource, /\$\{showDriverRestrictions \? `\s*<div class="chairman-column">\s*<div class="chairman-column-title">Ограничения:<\/div>/);
   assert.doesNotMatch(modalSource, /tractorRestriction/);
   assert.doesNotMatch(appSource, /tractorRestriction/);
   assert.doesNotMatch(templatesSource, /tractorRestriction/);

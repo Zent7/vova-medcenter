@@ -1487,6 +1487,11 @@
     const noteValue = emptyLegacyValue(fields.note, ["прио/"]);
     const fieldOptions = (key) => template.fields.find((field) => field.key === key)?.options || [];
     const isDriverChairmanFlow = chairmanInfo.printMode === "driver-flow";
+    // В водительской комиссии нет галочек «очки» и «слух аппарат» под пунктами
+    // вредности, «без найма» и «на год» в показаниях и колонки «Ограничения»:
+    // очки и слуховой аппарат отмечаются в показаниях, ограничения AM, BBE и CCE —
+    // в карточке клиента, а остальное в водительскую справку не попадает.
+    const showDriverRestrictions = !isDriverChairmanFlow && chairmanType !== "tractor";
     // У тракторной справки вместо категорий ВУ — категории тракториста-машиниста.
     const tractorCategoryChecks = chairmanType === "tractor"
       ? window.getChairmanTractorCategoryChecks?.(fields) || []
@@ -1594,10 +1599,12 @@
                 </div>
               </div>
 
+              ${isDriverChairmanFlow ? "" : `
               <div class="chairman-top-right">
                 ${renderCheckboxField("hasGlasses", !!fields.hasGlasses, "очки")}
                 ${renderCheckboxField("hasHearingAid", !!fields.hasHearingAid, "слух аппарат")}
               </div>
+              `}
             </div>
 
             <div class="chairman-middle">
@@ -1742,11 +1749,13 @@
                     ${renderCheckboxField("indicationAcoustic", !!fields.indicationAcoustic, "с акустикой")}
                     ${renderCheckboxField("indicationGlasses", !!fields.indicationGlasses, "очки/линзы")}
                     ${renderCheckboxField("indicationHearingAid", !!fields.indicationHearingAid, "слуховой аппарат")}
+                    ${isDriverChairmanFlow ? "" : `
                     ${renderCheckboxField("indicationNoHiring", !!fields.indicationNoHiring, "без найма")}
                     ${renderCheckboxField("indicationOneYear", !!fields.indicationOneYear, "на год")}
+                    `}
                   </div>
 
-                  ${chairmanType === "tractor" ? "" : `
+                  ${showDriverRestrictions ? `
                   <div class="chairman-column">
                     <div class="chairman-column-title">Ограничения:</div>
                     ${renderCheckboxField("restrictionAM", !!fields.restrictionAM, "AM")}
@@ -1755,7 +1764,7 @@
                     ${renderCheckboxField("restrictionNoHands", !!fields.restrictionNoHands, "Без руки")}
                     ${renderCheckboxField("restrictionNoLegs", !!fields.restrictionNoLegs, "Без ноги")}
                   </div>
-                  `}
+                  ` : ""}
                 </div>
               </div>
               `}
@@ -2272,6 +2281,15 @@
 
     if (form.dataset.doctorRoleId === "chairman") {
       rememberMedicalRequirementValue(result.medicalRequirements);
+      // В водительской карточке нет отдельных «очки» и «слух аппарат»: их заменяют
+      // «очки/линзы» и «слуховой аппарат» в показаниях. Отметку «очки» на главной
+      // ставит любое из двух полей, поэтому скрытое повторяет показание — иначе
+      // снятые «очки/линзы» её бы не снимали.
+      [["hasGlasses", "indicationGlasses"], ["hasHearingAid", "indicationHearingAid"]].forEach(([hiddenKey, shownKey]) => {
+        if (!Object.hasOwn(result, hiddenKey) && Object.hasOwn(result, shownKey)) {
+          result[hiddenKey] = Boolean(result[shownKey]);
+        }
+      });
     }
 
     return result;
