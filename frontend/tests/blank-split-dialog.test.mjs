@@ -86,8 +86,8 @@ test("invalid count cannot split; one submit sends exactly three edited ranges",
   assert.match(h.messages[0], /Пачка оператора/);
 });
 
-test("overlaps, gaps, reversed ranges and numbers outside the party cannot be saved", async () => {
-  for (const [index, boundary, value] of [[1, "number_from", 400], [1, "number_from", 402], [0, "number_to", 0], [2, "number_to", 1201], [0, "number_from", ""]]) {
+test("overlaps, reversed ranges and numbers outside the party cannot be saved", async () => {
+  for (const [index, boundary, value] of [[1, "number_from", 400], [0, "number_to", 0], [2, "number_to", 1201], [0, "number_from", ""]]) {
     const h = harness();
     h.rowLaunch.handlers.click();
     h.edit(index, boundary, value);
@@ -95,6 +95,80 @@ test("overlaps, gaps, reversed ranges and numbers outside the party cannot be sa
     assert.equal(h.calls.length, 0);
     assert.equal(h.error.hidden, false);
   }
+});
+
+test("packs 2–4 and 6–8 of the party 1–10 leave 1, 5, 9 and 10 without a pack", async () => {
+  const h = harness((_url, options) => options?.method === "POST" ? [] : []);
+  h.window.data.blanksBatches[0].number_to = 10;
+  h.rowLaunch.handlers.click();
+  h.input.value = "2";
+  h.input.handlers.input();
+  h.edit(0, "number_from", 2);
+  h.edit(0, "number_to", 4);
+  h.edit(1, "number_from", 6);
+  h.edit(1, "number_to", 8);
+  assert.equal(
+    h.preview.textContent,
+    "Количество пачек: 2\nПачка 1: АА0002–АА0004\nПачка 2: АА0006–АА0008\nОстанутся без пачки (4): АА0001, АА0005, АА0009–АА0010",
+  );
+  await h.form.handlers.submit({ preventDefault() {} });
+  assert.equal(h.calls[0].url, "/blanks/batches/1/parts");
+  assert.deepEqual(JSON.parse(h.calls[0].options.body), { parts: [
+    { number_from: 2, number_to: 4 },
+    { number_from: 6, number_to: 8 },
+  ] });
+  assert.match(h.messages[0], /Без пачки/);
+});
+
+test("a split party gets new packs only from its free numbers without a pack", async () => {
+  const h = harness();
+  h.window.data.blanksBatches[0] = {
+    id: 1, blank_type: "driver", series: "АА", number_from: 1, number_to: 10, number_width: 4,
+    parts: [{ id: 11, part_no: 1, number_from: 2, number_to: 4 }, { id: 12, part_no: 2, number_from: 6, number_to: 8 }],
+    unassigned_ranges: [{ number_from: 1, number_to: 1, free_count: 1 }, { number_from: 5, number_to: 5, free_count: 1 }, { number_from: 9, number_to: 10, free_count: 2 }],
+  };
+  h.rowLaunch.handlers.click();
+  assert.equal(h.input.value, "1");
+  assert.match(h.rangesHost.innerHTML, /Уже есть: Пачка 1: АА0002–АА0004, Пачка 2: АА0006–АА0008\. Свободные без пачки \(4\): АА0001, АА0005, АА0009–АА0010/);
+  assert.match(h.rangesHost.innerHTML, /<legend>Пачка 3<\/legend>/);
+  assert.equal(h.preview.textContent, "Количество пачек: 1\nПачка 3: АА0009–АА0010\nОстанутся без пачки (2): АА0001, АА0005");
+  h.input.value = "3";
+  h.input.handlers.input();
+  assert.equal(h.preview.textContent, "Количество пачек: 3\nПачка 3: АА0001\nПачка 4: АА0005\nПачка 5: АА0009–АА0010");
+  h.input.value = "1";
+  h.input.handlers.input();
+  h.edit(0, "number_from", 3);
+  h.edit(0, "number_to", 5);
+  assert.equal(h.preview.textContent, "Номера АА0003–АА0004 уже в пачке 1.");
+  await h.form.handlers.submit({ preventDefault() {} });
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.error.textContent, "Номера АА0003–АА0004 уже в пачке 1.");
+});
+
+test("a pack added to a split party is numbered after the existing packs and keeps its name", async () => {
+  const h = harness();
+  h.window.data.blanksBatches[0] = {
+    id: 1, blank_type: "driver", series: "АА", number_from: 1, number_to: 10, number_width: 4,
+    parts: [{ id: 11, part_no: 1, name: "Иванова", number_from: 2, number_to: 4 }, { id: 12, part_no: 2, number_from: 6, number_to: 8 }],
+    unassigned_ranges: [{ number_from: 1, number_to: 1, free_count: 1 }, { number_from: 5, number_to: 5, free_count: 1 }, { number_from: 9, number_to: 10, free_count: 2 }],
+  };
+  h.rowLaunch.handlers.click();
+  assert.match(h.rangesHost.innerHTML, /Уже есть: Пачка 1 «Иванова»: АА0002–АА0004, Пачка 2: АА0006–АА0008\./);
+  h.rangesHost.handlers.input({ target: { dataset: { splitIndex: "0", splitName: "" }, value: " Петрова " } });
+  assert.equal(h.preview.textContent, "Количество пачек: 1\nПачка 3 «Петрова»: АА0009–АА0010\nОстанутся без пачки (2): АА0001, АА0005");
+  await h.form.handlers.submit({ preventDefault() {} });
+  assert.deepEqual(JSON.parse(h.calls[0].options.body), { parts: [{ number_from: 9, number_to: 10, name: "Петрова" }] });
+});
+
+test("a party whose packs took every free number offers no new packs", () => {
+  const h = harness();
+  h.window.data.blanksBatches[0] = {
+    id: 1, blank_type: "driver", series: "АА", number_from: 1, number_to: 10, number_width: 4,
+    parts: [{ id: 11, part_no: 1, number_from: 1, number_to: 10 }], unassigned_ranges: [],
+  };
+  h.launch.handlers.click();
+  assert.equal(h.html(), "");
+  assert.match(h.messages[0], /свободных номеров без пачки/);
 });
 
 test("non-divisible parties are split into the requested number of packs", () => {

@@ -11580,25 +11580,39 @@ function storeBlankBatchPart(flowState) {
   }
 }
 
+// Номера, не вошедшие ни в одну пачку, оператор берёт пунктом «Без пачки»;
+// в списке пачек это отдельный пункт с таким id.
+const BLANK_PART_OUTSIDE = "outside";
+
+function parseBlankBatchPartChoice(value) {
+  return value === BLANK_PART_OUTSIDE ? BLANK_PART_OUTSIDE : Number(value) || null;
+}
+
 // Исчерпанная пачка остаётся выбранной: переход в чужую пачку делает оператор.
 function getDriverFlowBatchPartId(flowState) {
   const parts = Array.isArray(flowState.batchParts) ? flowState.batchParts : [];
-  const chosen = parts.find((part) => Number(part.id) === Number(flowState.batchPartId));
-  return chosen ? Number(chosen.id) : null;
+  const chosen = parts.find((part) => String(part.id) === String(flowState.batchPartId));
+  if (!chosen) return null;
+  return chosen.id === BLANK_PART_OUTSIDE ? BLANK_PART_OUTSIDE : Number(chosen.id);
 }
 
 function applyDriverFlowBatchPart(query, flowState) {
   if (flowState.batchPartsLoading) throw new Error("Дождитесь загрузки пачек бланков");
   if (flowState.batchPartsError) throw new Error(flowState.batchPartsError);
   const partId = getDriverFlowBatchPartId(flowState);
-  if (flowState.batchParts?.length && !partId) throw new Error("Выберите свою пачку бланков");
-  if (partId) {
-    query.set("batch_part_id", String(partId));
-    query.delete("auto_create");
+  if (flowState.batchParts?.length && !partId) {
+    const canTakeOutside = flowState.batchParts.some((part) => part.id === BLANK_PART_OUTSIDE);
+    throw new Error(canTakeOutside ? "Выберите свою пачку бланков или «Без пачки»" : "Выберите свою пачку бланков");
   }
+  if (!partId) return;
+  if (partId === BLANK_PART_OUTSIDE) query.set("outside_parts", "true");
+  else query.set("batch_part_id", String(partId));
+  query.delete("auto_create");
 }
 
 // Пачки серии: партии того же типа и медцентра, которые разбиты на пачки.
+// Когда у серии есть пачки, свободные номера вне пачек (и партий, которые не
+// разбивали) предлагаются последним пунктом «Без пачки».
 async function loadDriverFlowBatchParts(flowState) {
   const loadVersion = (flowState.batchPartsLoadVersion || 0) + 1;
   flowState.batchPartsLoadVersion = loadVersion;
@@ -11616,16 +11630,23 @@ async function loadDriverFlowBatchParts(flowState) {
     const storageKey = getBlankBatchPartStorageKey(flowState);
     const batches = await apiRequest(`/blanks/batches?${query.toString()}`);
     if (flowState.batchPartsLoadVersion !== loadVersion) return;
-    flowState.batchParts = (Array.isArray(batches) ? batches : [])
+    const seriesBatches = (Array.isArray(batches) ? batches : [])
       .filter((batch) =>
         (flowState.blankType === BLANK_TYPE_LMK_MEDICAL_CERTIFICATE && ["лмк", "lmk"].includes(seriesKey)) ||
         getBlankSeriesMatchKey(batch.series) === seriesKey,
-      )
-      .flatMap((batch) => (batch.parts || []).map((part) => ({
-        ...part, batchId: batch.id, series: normalizeBlankSeries(batch.series), width: batch.number_width || 6,
-      })));
+      );
+    const parts = seriesBatches.flatMap((batch) => (batch.parts || []).map((part) => ({
+      ...part, batchId: batch.id, series: normalizeBlankSeries(batch.series), width: batch.number_width || 6,
+    })));
+    // Остатки автонумерации — не заведённые бланки, «Без пачки» их не выдаёт.
+    const outsideFree = seriesBatches
+      .filter((batch) => !String(batch.comment || "").startsWith("Автонумерация"))
+      .reduce((total, batch) => total + Number(batch.unassigned_free_count || 0), 0);
+    flowState.batchParts = parts.length && outsideFree > 0
+      ? [...parts, { id: BLANK_PART_OUTSIDE, free_count: outsideFree }]
+      : parts;
     try {
-      flowState.batchPartId = Number(storageKey && window.localStorage?.getItem(storageKey)) || null;
+      flowState.batchPartId = parseBlankBatchPartChoice(storageKey && window.localStorage?.getItem(storageKey));
     } catch (error) {
       console.warn("Не удалось прочитать выбор пачки", error);
     }
@@ -11648,6 +11669,10 @@ function renderDriverFlowBatchPartOptions(flowState) {
   const selectedId = getDriverFlowBatchPartId(flowState);
   return `<option value="" ${!selectedId ? "selected" : ""}>Выберите свою пачку</option>` + flowState.batchParts
     .map((part) => {
+      if (part.id === BLANK_PART_OUTSIDE) {
+        const label = `Без пачки: номера, не вошедшие в пачки · свободно ${Number(part.free_count || 0)}`;
+        return `<option value="${BLANK_PART_OUTSIDE}" ${selectedId === BLANK_PART_OUTSIDE ? "selected" : ""}>${escapeHtml(label)}</option>`;
+      }
       const width = part.width || 6;
       const range = `${String(part.number_from).padStart(width, "0")}–${String(part.number_to).padStart(width, "0")}`;
       const label = `${formatBlankBatchPartTitle(part)}: ${range} · ${part.series || "без серии"} · свободно ${Number(part.free_count || 0)} · партия ${part.batchId}`;
@@ -11661,10 +11686,14 @@ function renderBlankBatchPartHint() {
 
 function renderDriverFlowBatchControls(flowState, selectId = "driverBatchPart", disabled = false) {
   const parts = flowState.batchParts || [];
-  const selected = parts.find((part) => Number(part.id) === getDriverFlowBatchPartId(flowState));
-  const summary = selected
-    ? `${formatBlankBatchPartTitle(selected)}: ${String(selected.number_from).padStart(selected.width || 6, "0")}–${String(selected.number_to).padStart(selected.width || 6, "0")}. Свободно: ${Number(selected.free_count || 0)}, выдано: ${Number(selected.issued_count || 0)}.`
-    : "Выберите свою пачку. Следующий номер будет взят только из её диапазона.";
+  const selectedId = getDriverFlowBatchPartId(flowState);
+  const selected = parts.find((part) => String(part.id) === String(selectedId));
+  let summary = "Выберите свою пачку. Следующий номер будет взят только из её диапазона.";
+  if (selected?.id === BLANK_PART_OUTSIDE) {
+    summary = `Без пачки: номера, которые не вошли ни в одну пачку. Свободно: ${Number(selected.free_count || 0)}.`;
+  } else if (selected) {
+    summary = `${formatBlankBatchPartTitle(selected)}: ${String(selected.number_from).padStart(selected.width || 6, "0")}–${String(selected.number_to).padStart(selected.width || 6, "0")}. Свободно: ${Number(selected.free_count || 0)}, выдано: ${Number(selected.issued_count || 0)}.`;
+  }
   return `<div class="driver-print-classic__caption">Пачка оператора:</div>
     <select id="${selectId}" aria-label="Пачка оператора" class="driver-print-classic__input" ${disabled || !parts.length ? "disabled" : ""}>
       ${parts.length ? renderDriverFlowBatchPartOptions(flowState) : '<option value="">Пачек для этой серии нет</option>'}
@@ -12296,7 +12325,7 @@ async function openDriverPrintFlow(options = {}) {
     });
 
     document.getElementById("driverBatchPart")?.addEventListener("change", (event) => {
-      flowState.batchPartId = Number(event.target.value) || null;
+      flowState.batchPartId = parseBlankBatchPartChoice(event.target.value);
       storeBlankBatchPart(flowState);
       flowState.manualNumberDraft = null;
       flowState.currentBlank = null;
@@ -14910,7 +14939,7 @@ function bindContentEvents() {
             ? `<div class="driver-print-classic__error">${escapeHtml(state.batchPartsError)}</div>`
             : renderDriverFlowBatchControls(state, "chairmanBatchPart", chairmanPrintBlankState.blankPicking);
           controls.querySelector("#chairmanBatchPart")?.addEventListener("change", (event) => {
-            state.batchPartId = Number(event.target.value) || null;
+            state.batchPartId = parseBlankBatchPartChoice(event.target.value);
             storeBlankBatchPart(state);
             selectedPrintBlanks.delete(series);
             chairmanManualDrafts.delete(series);

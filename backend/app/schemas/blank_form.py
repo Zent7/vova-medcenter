@@ -44,6 +44,7 @@ class BlankBatchPartRange(BaseModel):
 class BlankBatchPartSplitRequest(BaseModel):
     # pack_size оставлен для совместимости с ранее открытыми окнами печати.
     pack_size: int | None = Field(default=None, ge=1)
+    # Пачки не обязаны покрывать всю партию: номера между ними остаются без пачки.
     parts: list[BlankBatchPartRange] | None = Field(default=None, min_length=1, max_length=1000)
 
     @model_validator(mode="after")
@@ -70,6 +71,14 @@ class BlankBatchPartRead(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class BlankUnassignedRangeRead(BaseModel):
+    """Подряд идущие свободные номера партии, не вошедшие ни в одну пачку."""
+
+    number_from: int
+    number_to: int
+    free_count: int
+
+
 class BlankBatchRead(BlankBatchBase):
     id: int
     quantity: int
@@ -85,6 +94,11 @@ class BlankBatchRead(BlankBatchBase):
 
     # Пачки партии; пустой список, если партию не разбивали.
     parts: list[BlankBatchPartRead] = []
+
+    # Свободные номера без пачки: у разбитой партии — не вошедшие в пачки,
+    # у неразбитой — все свободные. Из них можно сделать новые пачки.
+    unassigned_ranges: list[BlankUnassignedRangeRead] = []
+    unassigned_free_count: int = 0
 
     # Партия автономеров справок на бумаге (ГТО, 095у и др.), а не бланков ВУ.
     is_paper_certificate: bool = False

@@ -618,7 +618,8 @@ body[data-page="blanks"] .blanks-page__actions {
   overflow-wrap: anywhere;
 }
 
-.blank-pack-card__name {
+.blank-pack-card__name,
+.blank-pack-card__split {
   justify-self: start;
 }
 

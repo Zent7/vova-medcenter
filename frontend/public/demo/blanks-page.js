@@ -863,34 +863,91 @@
     return `Пачка ${Number(part?.part_no)}${cleanName ? ` «${cleanName}»` : ""}`;
   }
 
-  // Пачки партии: каждый оператор берёт свою. Пока партия не разбита, предлагаем разбить.
+  function formatBlankNumber(batch, value) {
+    return `${batch.series || ""}${String(value).padStart(batch.number_width || 6, "0")}`;
+  }
+
+  function formatBlankRange(batch, from, to) {
+    return from === to ? formatBlankNumber(batch, from) : `${formatBlankNumber(batch, from)}–${formatBlankNumber(batch, to)}`;
+  }
+
+  // «АА0001, АА0005, АА0009–АА0010»; длинный перечень обрывается.
+  function formatBlankRangeList(batch, ranges, limit = 6) {
+    const shown = ranges.slice(0, limit).map((range) => formatBlankRange(batch, range.number_from, range.number_to));
+    if (ranges.length > limit) shown.push(`… ещё диапазонов: ${ranges.length - limit}`);
+    return shown.join(", ");
+  }
+
+  function countBlankNumbers(ranges) {
+    return ranges.reduce((total, range) => total + range.number_to - range.number_from + 1, 0);
+  }
+
+  // Свободные номера партии, не вошедшие ни в одну пачку (у неразбитой — все
+  // свободные). Если сервер их не прислал, у неразбитой партии это вся партия.
+  function getUnassignedRanges(batch) {
+    if (Array.isArray(batch?.unassigned_ranges)) return batch.unassigned_ranges;
+    if (batch?.parts?.length) return [];
+    return [{ number_from: batch.number_from, number_to: batch.number_to, free_count: Number(batch.free_count ?? batch.quantity ?? 0) }];
+  }
+
+  function countUnassignedFree(batch) {
+    return getUnassignedRanges(batch).reduce((total, range) => total + Number(range.free_count || 0), 0);
+  }
+
+  // Номера ranges, которые не задел ни один из cuts: 1–10 без 2–4 и 6–8 → 1, 5, 9–10.
+  function subtractBlankRanges(ranges, cuts) {
+    return ranges.flatMap((range) => cuts.reduce((pieces, cut) => pieces.flatMap((piece) => {
+      if (cut.number_to < piece.number_from || cut.number_from > piece.number_to) return [piece];
+      const rest = [];
+      if (cut.number_from > piece.number_from) rest.push({ number_from: piece.number_from, number_to: cut.number_from - 1 });
+      if (cut.number_to < piece.number_to) rest.push({ number_from: cut.number_to + 1, number_to: piece.number_to });
+      return rest;
+    }), [{ number_from: range.number_from, number_to: range.number_to }]));
+  }
+
+  // Пачки партии: каждый оператор берёт свою. Пока партия не разбита, предлагаем
+  // разбить; у разбитой показываем свободные номера без пачки.
   function renderBatchPartsCell(item) {
     const parts = Array.isArray(item.parts) ? item.parts : [];
     if (!parts.length) {
       if (!canSplitBatch(item)) return '<span class="muted">Без пачек</span>';
       return `<button type="button" class="ghost-button" data-blank-split="${Number(item.id)}">Разбить на пачки</button>`;
     }
-    const width = item.number_width || 6;
+    const unassigned = getUnassignedRanges(item);
     return parts
       .map(
         (part) => `
-          <div>${esc(packTitle(part))}: ${esc(item.series || "")}${String(part.number_from).padStart(width, "0")}–${esc(item.series || "")}${String(part.number_to).padStart(width, "0")}
+          <div>${esc(packTitle(part))}: ${esc(formatBlankRange(item, part.number_from, part.number_to))}
             · своб. ${Number(part.free_count || 0)}, выдано ${Number(part.issued_count || 0)}</div>
         `,
       )
-      .join("");
+      .join("") +
+      (unassigned.length
+        ? `<div>Без пачки: ${esc(formatBlankRangeList(item, unassigned))} · своб. ${countUnassignedFree(item)}</div>`
+        : "") +
+      (canSplitBatch(item)
+        ? `<button type="button" class="ghost-button" data-blank-split="${Number(item.id)}">Добавить пачку</button>`
+        : "");
   }
 
+  // У разбитой партии новые пачки делаются из свободных номеров без пачки.
   function canSplitBatch(item) {
-    return !item.is_paper_certificate && !String(item.comment || "").startsWith("Автонумерация") && !item.parts?.length;
+    if (item.is_paper_certificate || String(item.comment || "").startsWith("Автонумерация")) return false;
+    return !item.parts?.length || getUnassignedRanges(item).length > 0;
   }
 
-  function buildBalancedBlankRanges(batch, count) {
-    const total = batch.number_to - batch.number_from + 1;
-    if (!Number.isSafeInteger(count) || count < 1 || count > Math.min(total, 1000)) return [];
+  // Куски номеров, из которых программа предлагает пачки: неразбитая партия
+  // целиком, у разбитой — свободные номера без пачки.
+  function getSplitSpans(batch) {
+    return batch.parts?.length ? getUnassignedRanges(batch) : [{ number_from: batch.number_from, number_to: batch.number_to }];
+  }
+
+  function splitSpanEvenly(span, count) {
+    if (count < 1) return [];
+    const total = span.number_to - span.number_from + 1;
     const size = Math.floor(total / count);
     const remainder = total % count;
-    let from = batch.number_from;
+    let from = span.number_from;
     return Array.from({ length: count }, (_, index) => {
       const to = from + size + (index < remainder ? 1 : 0) - 1;
       const range = { number_from: from, number_to: to };
@@ -899,47 +956,83 @@
     });
   }
 
+  // Пачка не перескакивает через чужую пачку, поэтому каждый кусок делится
+  // отдельно. Пачек на кусок — пропорционально его длине; оставшиеся после
+  // округления достаются кускам с наибольшей дробной частью.
+  function buildBalancedBlankRanges(spans, count) {
+    const sizes = spans.map((span) => span.number_to - span.number_from + 1);
+    const total = sizes.reduce((sum, size) => sum + size, 0);
+    if (!Number.isSafeInteger(count) || count < 1 || count > Math.min(total, 1000)) return [];
+    const shares = sizes.map((size) => (count * size) / total);
+    const packs = shares.map((share) => Math.floor(share));
+    let left = count - packs.reduce((sum, value) => sum + value, 0);
+    const byFraction = shares.map((_, index) => index).sort((a, b) => (shares[b] - packs[b]) - (shares[a] - packs[a]) || a - b);
+    for (const index of byFraction) {
+      if (left <= 0) break;
+      if (packs[index] < sizes[index]) {
+        packs[index] += 1;
+        left -= 1;
+      }
+    }
+    return spans.flatMap((span, index) => splitSpanEvenly(span, packs[index]));
+  }
+
+  // Пачки не обязаны покрывать всю партию: номера между ними остаются без пачки.
   function validateBlankSplitRanges(batch, ranges) {
     if (!batch || !ranges.length) return "Выберите партию и количество пачек от 1 до числа номеров в партии (не больше 1000).";
-    let expectedFrom = batch.number_from;
     for (const range of ranges) {
       const { number_from: from, number_to: to } = range;
       if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to)) return "Укажите целые номера «с» и «по» для каждой пачки.";
       if (from < batch.number_from || to > batch.number_to) return "Номера пачки должны находиться в диапазоне партии.";
       if (from > to) return "Первый номер пачки не может быть больше последнего.";
-      if (from !== expectedFrom) return "Расположите пачки по порядку, без пересечений и пропусков номеров.";
-      expectedFrom = to + 1;
     }
-    return expectedFrom === batch.number_to + 1 ? "" : "Распределите между пачками все номера партии.";
+    const ordered = [...ranges].sort((left, right) => left.number_from - right.number_from);
+    for (let index = 1; index < ordered.length; index += 1) {
+      const previous = ordered[index - 1];
+      const current = ordered[index];
+      if (current.number_from <= previous.number_to) {
+        return `Пачки не должны пересекаться: ${formatBlankRange(batch, previous.number_from, previous.number_to)} и ${formatBlankRange(batch, current.number_from, current.number_to)}.`;
+      }
+    }
+    for (const range of ranges) {
+      const taken = (batch.parts || []).find((part) => range.number_from <= part.number_to && part.number_from <= range.number_to);
+      if (taken) {
+        const from = Math.max(range.number_from, taken.number_from);
+        const to = Math.min(range.number_to, taken.number_to);
+        return `Номера ${formatBlankRange(batch, from, to)} уже в пачке ${Number(taken.part_no)}.`;
+      }
+    }
+    return "";
+  }
+
+  function getNextPartNo(batch) {
+    return (batch.parts || []).reduce((max, part) => Math.max(max, Number(part.part_no) || 0), 0) + 1;
   }
 
   function openBatchSplitForm(batchId = null) {
     const batches = (window.data?.blanksBatches || []).filter(canSplitBatch);
     if (!batches.length) {
-      window.showToast?.("Добавьте партию номерных бланков. Уже разбитую партию повторно разбить нельзя.");
+      window.showToast?.("Нет партий для новых пачек. Добавьте партию номерных бланков: в разбитой партии пачки делаются только из свободных номеров без пачки.");
       return;
     }
     const selectedId = batches.some((batch) => Number(batch.id) === Number(batchId)) ? Number(batchId) : null;
-    const rangeLabel = (batch, from = batch.number_from, to = batch.number_to) => {
-      const width = batch.number_width || 6;
-      return `${batch.series || ""}${String(from).padStart(width, "0")}–${batch.series || ""}${String(to).padStart(width, "0")}`;
-    };
+    const rangeLabel = (batch, from = batch.number_from, to = batch.number_to) => formatBlankRange(batch, from, to);
     window.openActionModal("Разбить партию на пачки", `
       <form id="blankBatchSplitForm" class="blank-split-form">
         <p>Каждый оператор выбирает свою пачку при печати. Номера подбираются только внутри выбранной пачки.</p>
         <label class="field"><span>Партия бланков</span>
           <select name="batch_id" required>
             <option value="">Выберите партию</option>
-            ${batches.map((batch) => `<option value="${Number(batch.id)}" ${Number(batch.id) === selectedId ? "selected" : ""}>${esc(getFormTypeName(batch))} · ${esc(rangeLabel(batch))}${batch.comment ? ` · ${esc(batch.comment)}` : ""}</option>`).join("")}
+            ${batches.map((batch) => `<option value="${Number(batch.id)}" ${Number(batch.id) === selectedId ? "selected" : ""}>${esc(getFormTypeName(batch))} · ${esc(rangeLabel(batch))}${batch.parts?.length ? ` · пачек: ${batch.parts.length}` : ""}${batch.comment ? ` · ${esc(batch.comment)}` : ""}</option>`).join("")}
           </select>
         </label>
-        <label class="field"><span>На сколько пачек разбить</span>
+        <label class="field"><span>Сколько пачек сделать</span>
           <input name="pack_count" type="number" min="1" max="1000" step="1" value="3" inputmode="numeric" required />
         </label>
-        <p class="muted">Программа предложит равные пачки. У каждой можно изменить первый и последний номер и присвоить название, например фамилию оператора. Вводите только номера, без серии.</p>
+        <p class="muted">Программа предложит равные пачки. У каждой можно изменить первый и последний номер, например из партии 1–10 сделать пачки 2–4 и 6–8, и присвоить название: фамилию оператора или место, где лежит пачка. Вводите только номера, без серии.</p>
         <div data-split-ranges class="blank-split-ranges"></div>
         <div data-split-preview class="blank-split-preview" aria-live="polite"></div>
-        <p class="muted">Разбить партию можно один раз. Уже выданные номера и история сохраняются.</p>
+        <p class="muted">Номера, не вошедшие в пачки, останутся свободными без пачки: при печати их берут пунктом «Без пачки» в списке «Пачка оператора», а позже из них можно сделать новые пачки. Уже выданные номера и история сохраняются.</p>
         <div data-split-error class="form-error" role="alert" hidden></div>
         <div class="visit-form__actions">
           <button type="button" class="ghost-button" data-split-cancel>Отмена</button>
@@ -967,20 +1060,31 @@
       if (!batch) return;
       const error = validateBlankSplitRanges(batch, ranges);
       if (error) { preview.textContent = error; return; }
+      const firstPartNo = getNextPartNo(batch);
       const lines = [`Количество пачек: ${ranges.length}`];
       const indexes = ranges.length <= 4 ? ranges.map((_, i) => i) : [0, 1, 2, ranges.length - 1];
       indexes.forEach((i) => {
         if (i > 2 && ranges.length > 4) lines.push("…");
-        lines.push(`${packTitle({ part_no: i + 1 }, names[i])}: ${rangeLabel(batch, ranges[i].number_from, ranges[i].number_to)}`);
+        lines.push(`${packTitle({ part_no: firstPartNo + i }, names[i])}: ${rangeLabel(batch, ranges[i].number_from, ranges[i].number_to)}`);
       });
+      const left = subtractBlankRanges(getUnassignedRanges(batch), ranges);
+      if (left.length) lines.push(`Останутся без пачки (${countBlankNumbers(left)}): ${formatBlankRangeList(batch, left)}`);
       preview.textContent = lines.join("\n");
+    };
+    // У разбитой партии над новыми пачками видно, какие пачки уже есть и что осталось без пачки.
+    const renderExistingPacks = (batch) => {
+      if (!batch.parts?.length) return "";
+      const packs = batch.parts.map((part) => `${packTitle(part)}: ${rangeLabel(batch, part.number_from, part.number_to)}`).join(", ");
+      const free = formatBlankRangeList(batch, getUnassignedRanges(batch));
+      return `<p class="muted">Уже есть: ${esc(packs)}. Свободные без пачки (${countUnassignedFree(batch)}): ${esc(free)}.</p>`;
     };
     const regenerateRanges = () => {
       const { batch, count } = getSelection();
-      ranges = batch ? buildBalancedBlankRanges(batch, count) : [];
-      rangesHost.innerHTML = ranges.map((range, index) => `
+      ranges = batch ? buildBalancedBlankRanges(getSplitSpans(batch), count) : [];
+      const firstPartNo = batch ? getNextPartNo(batch) : 1;
+      rangesHost.innerHTML = (batch ? renderExistingPacks(batch) : "") + ranges.map((range, index) => `
         <fieldset class="blank-split-range">
-          <legend>Пачка ${index + 1}</legend>
+          <legend>Пачка ${firstPartNo + index}</legend>
           <label class="field"><span>Номер с</span><input value="${String(range.number_from).padStart(batch.number_width || 6, "0")}" data-split-index="${index}" data-split-boundary="number_from" inputmode="numeric" pattern="[0-9]+" required /></label>
           <label class="field"><span>Номер по</span><input value="${String(range.number_to).padStart(batch.number_width || 6, "0")}" data-split-index="${index}" data-split-boundary="number_to" inputmode="numeric" pattern="[0-9]+" required /></label>
           <label class="field blank-split-range__name"><span>Название (необязательно)</span><input value="${esc(names[index] || "")}" data-split-index="${index}" data-split-name maxlength="${PACK_NAME_MAX_LENGTH}" placeholder="Например: Иванова" autocomplete="off" /></label>
@@ -991,9 +1095,11 @@
     const updateBatch = () => {
       const { batch, count } = getSelection();
       if (batch) {
-        const max = Math.min(batch.number_to - batch.number_from + 1, 1000);
+        const max = Math.min(countBlankNumbers(getSplitSpans(batch)), 1000);
         countInput.max = String(max);
-        if (count > max) countInput.value = String(max);
+        // В разбитую партию обычно добавляют одну пачку из оставшихся номеров.
+        if (batch.parts?.length) countInput.value = "1";
+        else if (count > max) countInput.value = String(max);
       }
       regenerateRanges();
     };
@@ -1027,6 +1133,7 @@
       }
       saving = true;
       errorBox.hidden = true;
+      const leftWithoutPack = subtractBlankRanges(getUnassignedRanges(batch), ranges).length > 0;
       const controls = [...form.querySelectorAll("input, select, button")];
       controls.forEach((control) => { control.disabled = true; });
       // Название уходит только у тех пачек, которым его присвоили.
@@ -1039,7 +1146,9 @@
           method: "POST", body: JSON.stringify({ parts }),
         });
         if (document.getElementById("blankBatchSplitForm") === form) window.closeActionModal();
-        window.showToast?.("Партия разбита на пачки. При печати выберите свою пачку в списке «Пачка оператора».");
+        window.showToast?.(leftWithoutPack
+          ? "Пачки созданы. При печати выберите свою пачку в списке «Пачка оператора»; номера без пачки там же, пункт «Без пачки»."
+          : "Партия разбита на пачки. При печати выберите свою пачку в списке «Пачка оператора».");
         await loadBlanksData({ force: true });
       } catch (error) {
         errorBox.textContent = window.humanizeApiError
@@ -1306,25 +1415,34 @@
     `;
   }
 
+  // Свободные номера разбитой партии, не вошедшие в пачки: карточка рядом с её пачками.
+  function renderUnassignedPackCard(batch) {
+    const free = getUnassignedRanges(batch);
+    if (!free.length) return "";
+    return `<section class="blank-pack-card">
+          <strong>Без пачки · ${esc(getFormTypeName(batch))}</strong>
+          <span>${esc(formatBlankRangeList(batch, free))}</span>
+          <span class="muted">Партия ${Number(batch.id)} · ${batch.series ? `серия ${esc(batch.series)}` : "без серии"}</span>
+          <span>Свободно: <strong>${countUnassignedFree(batch)}</strong></span>
+          ${canSplitBatch(batch) ? `<button type="button" class="ghost-button blank-pack-card__split" data-blank-split="${Number(batch.id)}">Сделать пачку</button>` : ""}
+        </section>`;
+  }
+
   function renderPacksTab() {
     const batches = (window.data?.blanksBatches || []).filter((batch) => batch.parts?.length);
     if (!batches.length) {
-      return '<article class="card"><h3>Пачки бланков</h3><p class="muted">В этом медцентре пачек пока нет. Нажмите «Разбить на пачки», выберите партию и размер пачки.</p></article>';
+      return '<article class="card"><h3>Пачки бланков</h3><p class="muted">В этом медцентре пачек пока нет. Нажмите «Разбить на пачки», выберите партию и номера пачек.</p></article>';
     }
     return `<article class="card"><h3>Пачки бланков</h3>
-      <p class="muted">При печати выберите свою пачку в списке «Пачка оператора». Присвойте пачке название, например фамилию оператора, и её будет легко найти в этом списке. Здесь показаны все пачки текущего медцентра, включая закончившиеся.</p>
-      <div class="blank-packs-list">${batches.flatMap((batch) => batch.parts.map((part) => {
-        const width = batch.number_width || 6;
-        const range = `${batch.series || ""}${String(part.number_from).padStart(width, "0")}–${batch.series || ""}${String(part.number_to).padStart(width, "0")}`;
-        return `<section class="blank-pack-card">
+      <p class="muted">При печати выберите свою пачку в списке «Пачка оператора». Присвойте пачке название, например фамилию оператора, и её будет легко найти в этом списке. Здесь показаны все пачки текущего медцентра, включая закончившиеся. Свободные номера, не вошедшие в пачки, собраны в карточке «Без пачки»: при печати их берут пунктом «Без пачки» в том же списке.</p>
+      <div class="blank-packs-list">${batches.flatMap((batch) => [...batch.parts.map((part) => `<section class="blank-pack-card">
           <strong>${esc(packTitle(part))} · ${esc(getFormTypeName(batch))}</strong>
-          <span>${esc(range)}</span>
+          <span>${esc(formatBlankRange(batch, part.number_from, part.number_to))}</span>
           <span class="muted">Партия ${Number(batch.id)} · ${batch.series ? `серия ${esc(batch.series)}` : "без серии"}</span>
           <span>Свободно: <strong>${Number(part.free_count || 0)}</strong> · Выдано: ${Number(part.issued_count || 0)}</span>
           ${batch.comment ? `<span class="muted">${esc(batch.comment)}</span>` : ""}
           <button type="button" class="ghost-button blank-pack-card__name" data-blank-pack-name="${Number(part.id)}" data-blank-pack-batch="${Number(batch.id)}">${part.name ? "Изменить название" : "Присвоить название"}</button>
-        </section>`;
-      })).join("")}</div></article>`;
+        </section>`), renderUnassignedPackCard(batch)]).join("")}</div></article>`;
   }
 
   // Название пачки: присвоить, изменить или убрать (пустое поле).

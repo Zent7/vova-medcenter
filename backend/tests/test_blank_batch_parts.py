@@ -103,7 +103,7 @@ class BlankBatchPartsTests(unittest.TestCase):
         self.assertEqual(get_next_free_form(self.db, blank_type=BLANK_TYPE_DRIVER_MEDICAL_CERTIFICATE, batch_part_id=parts[2].id).number_value, 601)
 
     def test_invalid_ranges_leave_no_partial_packs_or_assignments(self):
-        for ranges in [[], [(1, 500), (500, 1000)], [(1, 499), (501, 1000)], [(0, 500), (501, 1000)], [(1, 1001)], [(1, 999)], [(2, 1000)], [(10, 1)], [(501, 1000), (1, 500)]]:
+        for ranges in [[], [(1, 500), (500, 1000)], [(501, 1000), (1, 600)], [(0, 500), (501, 1000)], [(1, 1001)], [(10, 1)], [(1, 100), (50, 50)]]:
             with self.subTest(ranges=ranges), self.assertRaises(BlankRangeInvalidError):
                 split_batch_into_parts(self.db, batch_id=self.batch.id, ranges=ranges, user_id=1)
             self.assertEqual(self.db.query(BlankBatchPart).count(), 0)
@@ -127,7 +127,7 @@ class BlankBatchPartsTests(unittest.TestCase):
             (1, 200, 200), (201, 700, 500), (701, 1000, 300),
         ])
 
-    def test_batch_can_be_split_only_once(self):
+    def test_equal_split_by_pack_size_is_refused_once_the_batch_has_packs(self):
         split_batch_into_parts(self.db, batch_id=self.batch.id, pack_size=500, user_id=1)
         self.db.commit()
 

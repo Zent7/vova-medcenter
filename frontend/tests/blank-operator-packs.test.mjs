@@ -151,3 +151,75 @@ test("пустой список пачек виден с пояснением, �
   assert.match(html, /Пачек для этой серии нет/);
   assert.match(html, /Бланки.*Пачки/);
 });
+
+function batchesWithFreeNumbers(unassignedFree = 4) {
+  return [
+    { id: 1, series: "41", unassigned_free_count: unassignedFree, parts: [
+      { id: 11, part_no: 1, number_from: 2, number_to: 4, free_count: 3 },
+      { id: 12, part_no: 2, number_from: 6, number_to: 8, free_count: 3 },
+    ] },
+    { id: 2, series: "41", parts: [], unassigned_free_count: 5 },
+    { id: 3, series: "41", parts: [], unassigned_free_count: 9, comment: "Автонумерация по сокращению услуги" },
+    { id: 4, series: "77", parts: [], unassigned_free_count: 50 },
+  ];
+}
+
+test("номера вне пачек предлагаются пунктом «Без пачки» и подбираются только среди них", async () => {
+  const h = harness(async () => batchesWithFreeNumbers());
+  const flow = state();
+  await h.loadDriverFlowBatchParts(flow);
+  assert.deepEqual(flow.batchParts.map((part) => part.id), [11, 12, "outside"]);
+  assert.equal(flow.batchParts[2].free_count, 9);
+  assert.throws(() => h.applyDriverFlowBatchPart(new URLSearchParams(), flow), /Выберите свою пачку бланков или «Без пачки»/);
+  assert.match(h.renderDriverFlowBatchControls(flow), /<option value="outside" >Без пачки: номера, не вошедшие в пачки · свободно 9<\/option>/);
+
+  flow.batchPartId = "outside";
+  h.storeBlankBatchPart(flow);
+  const reopened = state();
+  await h.loadDriverFlowBatchParts(reopened);
+  assert.equal(h.getDriverFlowBatchPartId(reopened), "outside");
+  const html = h.renderDriverFlowBatchControls(reopened);
+  assert.match(html, /value="outside" selected/);
+  assert.match(html, /Без пачки: номера, которые не вошли ни в одну пачку\. Свободно: 9\./);
+  const query = new URLSearchParams({ auto_create: "true" });
+  h.applyDriverFlowBatchPart(query, reopened);
+  assert.equal(query.get("outside_parts"), "true");
+  assert.equal(query.has("batch_part_id"), false);
+  assert.equal(query.has("auto_create"), false);
+});
+
+test("когда свободных номеров вне пачек нет, пункта «Без пачки» нет и выбор сбрасывается", async () => {
+  const h = harness(async () => batchesWithFreeNumbers(0).filter((batch) => batch.id === 1));
+  h.storeBlankBatchPart(state({ batchPartId: "outside" }));
+  const flow = state();
+  await h.loadDriverFlowBatchParts(flow);
+  assert.deepEqual(flow.batchParts.map((part) => part.id), [11, 12]);
+  assert.equal(h.getDriverFlowBatchPartId(flow), null);
+  assert.throws(() => h.applyDriverFlowBatchPart(new URLSearchParams(), flow), /^Error: Выберите свою пачку бланков$/);
+});
+
+test("серия без пачек не получает пункта «Без пачки»: номер подбирается как раньше", async () => {
+  const h = harness(async () => [{ id: 2, series: "41", parts: [], unassigned_free_count: 5 }]);
+  const flow = state();
+  await h.loadDriverFlowBatchParts(flow);
+  assert.deepEqual(flow.batchParts, []);
+  const query = new URLSearchParams();
+  h.applyDriverFlowBatchPart(query, flow);
+  assert.equal(query.toString(), "");
+});
+
+test("ручной номер с «Без пачки» ищется среди номеров вне пачек", async () => {
+  const calls = [];
+  const h = harness(async (url) => {
+    calls.push(url);
+    return { id: 43, full_number: "41000005", batch_part_id: null };
+  });
+  const flow = state({ batchParts: [...batchesWithFreeNumbers()[0].parts, { id: "outside", free_count: 4 }], batchPartId: "outside" });
+  await h.pickManualDriverBlank(flow, "000005");
+  assert.equal(calls.length, 2);
+  const exact = new URL(calls[0], "http://test");
+  assert.equal(exact.pathname, "/blanks/forms/exact");
+  assert.equal(exact.searchParams.get("outside_parts"), "true");
+  assert.equal(exact.searchParams.has("batch_part_id"), false);
+  assert.equal(calls[1], "/blanks/forms/43/manual-pick");
+});

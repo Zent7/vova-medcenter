@@ -152,6 +152,7 @@ class BlankCenterAccessTests(unittest.TestCase):
                 auto_create=False,
                 strict_only=False,
                 batch_part_id=None,
+                outside_parts=False,
                 db=db,
                 current_user=user,
             ),
@@ -162,6 +163,7 @@ class BlankCenterAccessTests(unittest.TestCase):
                 number="000001",
                 strict_only=False,
                 batch_part_id=None,
+                outside_parts=False,
                 db=db,
                 current_user=user,
             ),
@@ -220,6 +222,7 @@ class BlankCenterAccessTests(unittest.TestCase):
                         auto_create=False,
                         strict_only=False,
                         batch_part_id=None,
+                        outside_parts=False,
                         db=db,
                         current_user=user,
                     )

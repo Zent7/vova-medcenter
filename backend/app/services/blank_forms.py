@@ -437,15 +437,20 @@ def split_batch_into_parts(
     names: list[str | None] | None = None,
     user_id: int | None,
 ) -> list[BlankBatchPart]:
-    """Разбивает всю партию по заданным диапазонам или размеру пачки.
+    """Делает пачки из номеров партии: по заданным диапазонам или поровну.
 
-    Пачка — непрерывный диапазон: первый оператор берёт 1–500, второй 501–1000 и т.д.
-    Разбить партию можно один раз: иначе пачки пересекутся с уже выданными номерами.
+    Пачка — непрерывный диапазон номеров, который берёт себе один оператор.
+    Диапазоны задаются произвольно: из партии 1–10 можно сделать пачки 2–4 и
+    6–8. Номера, не вошедшие ни в одну пачку (1, 5, 9, 10), остаются
+    свободными без пачки: оператор берёт их, выбрав «Без пачки» в окне печати,
+    а позже из них можно сделать новые пачки. Пачки одной партии не
+    пересекаются. Размер пачки (pack_size) делит поровну всю партию, поэтому
+    подходит только партии, у которой ещё нет пачек.
     ``names`` — названия пачек по порядку диапазонов; пустое название оставляет пачку без него.
     """
 
     # Два оператора могут нажать кнопку одновременно. Блокировка партии
-    # сериализует проверку «ещё не разбита» и создание всех её пачек.
+    # сериализует проверку пересечений с её пачками и создание новых.
     batch = db.execute(
         select(BlankBatch).where(BlankBatch.id == batch_id).with_for_update()
     ).scalar_one_or_none()
@@ -455,44 +460,81 @@ def split_batch_into_parts(
         raise BlankRangeInvalidError("Укажите диапазоны пачек или размер пачки")
     if pack_size is not None and pack_size < 1:
         raise BlankRangeInvalidError("Размер пачки должен быть больше нуля")
-    already_split = db.execute(
-        select(BlankBatchPart.id).where(BlankBatchPart.batch_id == batch.id).limit(1)
-    ).first()
-    if already_split is not None:
-        raise BlankPartsExistError("Партия уже разбита на пачки")
+    existing_parts = list(
+        db.execute(
+            select(BlankBatchPart)
+            .where(BlankBatchPart.batch_id == batch.id)
+            .order_by(BlankBatchPart.number_from.asc(), BlankBatchPart.id.asc())
+        ).scalars()
+    )
 
-    range_specs = ranges
-    if range_specs is None:
-        assert pack_size is not None
-        range_specs = []
+    range_specs = list(ranges) if ranges is not None else []
+    if pack_size is not None:
+        if existing_parts:
+            raise BlankPartsExistError("Партия уже разбита на пачки")
         number_from = batch.number_from
         while number_from <= batch.number_to:
             number_to = min(number_from + pack_size - 1, batch.number_to)
             range_specs.append((number_from, number_to))
             number_from = number_to + 1
 
-    # Проверяем всю разбивку до первой записи: ошибочная пачка не должна
+    def label(number_from: int, number_to: int) -> str:
+        first = format_full_number(batch.series, number_from, batch.number_width)
+        if number_from == number_to:
+            return first
+        return f"{first}–{format_full_number(batch.series, number_to, batch.number_width)}"
+
+    # Проверяем все пачки до первой записи: ошибочная пачка не должна
     # оставлять в партии частично распределённые номера.
-    expected_from = batch.number_from
+    if not range_specs:
+        raise BlankRangeInvalidError("Укажите номера хотя бы одной пачки")
     for number_from, number_to in range_specs:
         if number_from < batch.number_from or number_to > batch.number_to:
             raise BlankRangeInvalidError("Номера пачки должны находиться в диапазоне партии")
         if number_from > number_to:
             raise BlankRangeInvalidError("Первый номер пачки не может быть больше последнего")
-        if number_from != expected_from:
-            raise BlankRangeInvalidError("Расположите пачки по порядку, без пересечений и пропусков номеров")
-        expected_from = number_to + 1
-    if not range_specs or expected_from != batch.number_to + 1:
-        raise BlankRangeInvalidError("Распределите между пачками все номера партии")
+    ordered = sorted(range_specs)
+    for (previous_from, previous_to), (number_from, number_to) in zip(ordered, ordered[1:]):
+        if number_from <= previous_to:
+            raise BlankRangeInvalidError(
+                f"Пачки не должны пересекаться: {label(previous_from, previous_to)} и {label(number_from, number_to)}"
+            )
+    for number_from, number_to in range_specs:
+        for existing in existing_parts:
+            if number_from <= existing.number_to and existing.number_from <= number_to:
+                raise BlankPartsExistError(
+                    f"Номера {label(max(number_from, existing.number_from), min(number_to, existing.number_to))} "
+                    f"уже в пачке {existing.part_no}"
+                )
+    # Партия заводит все свои номера сразу; пропадают они только при очистке
+    # бланков. Пачка из одних удалённых номеров была бы пустой.
+    for number_from, number_to in range_specs:
+        has_numbers = db.execute(
+            select(BlankForm.id)
+            .where(
+                BlankForm.batch_id == batch.id,
+                BlankForm.number_value >= number_from,
+                BlankForm.number_value <= number_to,
+            )
+            .limit(1)
+        ).first()
+        if has_numbers is None:
+            removed = (
+                f"Номера {label(number_from, number_to)} в партии больше нет: его удалили очисткой"
+                if number_from == number_to
+                else f"Номеров {label(number_from, number_to)} в партии больше нет: их удалили очисткой"
+            )
+            raise BlankRangeInvalidError(f"{removed}. Укажите другие номера пачки")
     if names is not None and len(names) != len(range_specs):
         raise BlankPartNameInvalidError("Названий пачек должно быть столько же, сколько пачек")
     part_names = [normalize_batch_part_name(name) for name in names] if names is not None else [None] * len(range_specs)
 
+    next_part_no = max((existing.part_no for existing in existing_parts), default=0) + 1
     parts: list[BlankBatchPart] = []
     for (number_from, number_to), part_name in zip(range_specs, part_names):
         part = BlankBatchPart(
             batch_id=batch.id,
-            part_no=len(parts) + 1,
+            part_no=next_part_no + len(parts),
             number_from=number_from,
             number_to=number_to,
             name=part_name,
@@ -503,6 +545,7 @@ def split_batch_into_parts(
             update(BlankForm)
             .where(
                 BlankForm.batch_id == batch.id,
+                BlankForm.batch_part_id.is_(None),
                 BlankForm.number_value >= number_from,
                 BlankForm.number_value <= number_to,
             )
@@ -602,6 +645,45 @@ def list_batch_parts_with_counts(db: Session, batch_ids: Iterable[int]) -> dict[
                 "free_count": part_counts.get(BLANK_STATUS_FREE, 0),
                 "issued_count": part_counts.get(BLANK_STATUS_ISSUED, 0),
             }
+        )
+    return result
+
+
+def list_unassigned_free_ranges(db: Session, batch_ids: Iterable[int]) -> dict[int, list[dict[str, int]]]:
+    """Свободные номера партий, не вошедшие ни в одну пачку, сжатые в диапазоны.
+
+    Из партии 1–10 с пачками 2–4 и 6–8 получится 1, 5 и 9–10. У партии без
+    пачек это все её свободные номера. Подряд идущие номера — один диапазон:
+    номер минус его порядковый номер в партии одинаков у всего диапазона.
+    """
+
+    ids = list(batch_ids)
+    if not ids:
+        return {}
+    position = func.row_number().over(partition_by=BlankForm.batch_id, order_by=BlankForm.number_value)
+    numbered = (
+        select(
+            BlankForm.batch_id.label("batch_id"),
+            BlankForm.number_value.label("number_value"),
+            (BlankForm.number_value - position).label("island"),
+        )
+        .where(
+            BlankForm.batch_id.in_(ids),
+            BlankForm.batch_part_id.is_(None),
+            BlankForm.status == BLANK_STATUS_FREE,
+        )
+        .subquery()
+    )
+    first_number = func.min(numbered.c.number_value)
+    rows = db.execute(
+        select(numbered.c.batch_id, first_number, func.max(numbered.c.number_value), func.count())
+        .group_by(numbered.c.batch_id, numbered.c.island)
+        .order_by(numbered.c.batch_id.asc(), first_number.asc())
+    ).all()
+    result: dict[int, list[dict[str, int]]] = {}
+    for batch_id, number_from, number_to, count in rows:
+        result.setdefault(batch_id, []).append(
+            {"number_from": int(number_from), "number_to": int(number_to), "free_count": int(count)}
         )
     return result
 
@@ -910,6 +992,16 @@ def _skip_used_numbers(
     return not_(or_(*conditions)) if conditions else None
 
 
+def _outside_parts():
+    """Условие: номер заведённой партии, не вошедший ни в одну пачку.
+
+    Такие номера оператор берёт, выбрав «Без пачки» вместо своей пачки.
+    Остатки автонумерации сюда не входят: «Без пачки» — это заведённые бланки.
+    """
+
+    return and_(BlankForm.batch_part_id.is_(None), _not_auto_numbered())
+
+
 def get_next_free_form(
     db: Session,
     *,
@@ -918,6 +1010,7 @@ def get_next_free_form(
     series: str | None = None,
     strict_only: bool = False,
     batch_part_id: int | None = None,
+    outside_parts: bool = False,
 ) -> BlankForm | None:
     query = (
         select(BlankForm)
@@ -932,6 +1025,8 @@ def get_next_free_form(
         query = query.where(_not_auto_numbered(), _not_certificate_series())
     if batch_part_id is not None:
         query = query.where(BlankForm.batch_part_id == batch_part_id)
+    if outside_parts:
+        query = query.where(_outside_parts())
     if center_id is not None:
         query = query.where(BlankForm.center_id == center_id)
     lookup_series = normalize_lookup_series(blank_type, series)
@@ -953,10 +1048,13 @@ def get_form_by_printed_number(
     number_input: str | int,
     strict_only: bool = False,
     batch_part_id: int | None = None,
+    outside_parts: bool = False,
 ) -> BlankForm | None:
     """Находит конкретный типографский бланк без выбора следующего номера.
 
     Для строгого бланка (ВУ) вписанный вручную номер должен быть из заведённой партии.
+    С выбранной пачкой номер ищется только в ней, с «Без пачки» — только среди
+    номеров, не вошедших ни в одну пачку.
     """
 
     lookup_series = normalize_lookup_series(blank_type, series)
@@ -975,6 +1073,8 @@ def get_form_by_printed_number(
         query = query.where(_not_auto_numbered(), _not_certificate_series())
     if batch_part_id is not None:
         query = query.where(BlankForm.batch_part_id == batch_part_id)
+    if outside_parts:
+        query = query.where(_outside_parts())
     if center_id is not None:
         query = query.where(BlankForm.center_id == center_id)
     return db.execute(query.order_by(BlankForm.id.asc()).limit(1)).scalar_one_or_none()

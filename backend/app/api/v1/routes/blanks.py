@@ -24,6 +24,7 @@ from app.schemas.blank_form import (
     BlankStatsItem,
     BlankStatsResponse,
     BlankTypeRead,
+    BlankUnassignedRangeRead,
 )
 from app.services.blank_forms import (
     BlankClearRange,
@@ -50,6 +51,7 @@ from app.services.blank_forms import (
     list_blank_types,
     list_forms,
     list_forms_page,
+    list_unassigned_free_ranges,
     manual_pick_form,
     preview_center_blanks_clear,
     release_form,
@@ -72,6 +74,16 @@ def _check_center_access(current_user: User, center_id: int | None) -> None:
         return
     if center_id not in {center.id for center in current_user.work_centers}:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Бланки другого медцентра недоступны")
+
+
+def _check_part_choice(batch_part_id: int | None, outside_parts: bool) -> None:
+    """Номер берут либо из своей пачки, либо из номеров без пачки, но не из обоих сразу."""
+
+    if batch_part_id is not None and outside_parts:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Выберите либо свою пачку, либо «Без пачки»",
+        )
 
 
 @router.get("/types", response_model=list[BlankTypeRead])
@@ -101,7 +113,9 @@ def get_batches(
 ) -> list[BlankBatchRead]:
     _check_center_access(current_user, center_id)
     items = list_batches(db, blank_type=blank_type, center_id=center_id)
-    parts_by_batch = list_batch_parts_with_counts(db, [batch.id for batch, _ in items])
+    batch_ids = [batch.id for batch, _ in items]
+    parts_by_batch = list_batch_parts_with_counts(db, batch_ids)
+    unassigned_by_batch = list_unassigned_free_ranges(db, batch_ids)
     result: list[BlankBatchRead] = []
     for batch, counts in items:
         payload = BlankBatchRead.model_validate(batch)
@@ -111,6 +125,10 @@ def get_batches(
         payload.cancelled_count = counts.get("cancelled", 0)
         payload.is_paper_certificate = is_paper_certificate_series(batch.series, batch.comment)
         payload.parts = [BlankBatchPartRead(**part) for part in parts_by_batch.get(batch.id, [])]
+        payload.unassigned_ranges = [
+            BlankUnassignedRangeRead(**item) for item in unassigned_by_batch.get(batch.id, [])
+        ]
+        payload.unassigned_free_count = sum(item.free_count for item in payload.unassigned_ranges)
         result.append(payload)
     return result
 
@@ -158,7 +176,11 @@ def split_batch_endpoint(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[BlankBatchPartRead]:
-    """Разбивает партию на пачки: каждый оператор берёт свою."""
+    """Делает пачки из номеров партии: каждый оператор берёт свою.
+
+    Номера, не вошедшие в пачки, остаются свободными без пачки; из них можно
+    сделать пачки позже. Пачка, задевающая номера другой пачки, — 409.
+    """
 
     batch = db.get(BlankBatch, batch_id)
     if batch is not None:
@@ -278,12 +300,14 @@ def get_next_form(
     auto_create: bool = Query(default=False),
     strict_only: bool = Query(default=False),
     batch_part_id: int | None = Query(default=None),
+    outside_parts: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> BlankFormRead:
     blank_type = resolve_blank_type_for_series(blank_type, series)
     _check_center_access(current_user, center_id)
-    if auto_create and (strict_only or batch_part_id is not None):
+    _check_part_choice(batch_part_id, outside_parts)
+    if auto_create and (strict_only or batch_part_id is not None or outside_parts):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Для строгого бланка автонумерация не применяется: номер берётся из заведённой партии",
@@ -317,14 +341,16 @@ def get_next_form(
         series=series,
         strict_only=strict_only,
         batch_part_id=batch_part_id,
+        outside_parts=outside_parts,
     )
     if form is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Свободные бланки не найдены. Заведите диапазон номеров в разделе «Бланки»"
-            if batch_part_id is None
-            else "В этой пачке свободных бланков не осталось. Выберите другую пачку",
-        )
+        if outside_parts:
+            detail = "Свободных номеров без пачки не осталось. Выберите свою пачку"
+        elif batch_part_id is not None:
+            detail = "В этой пачке свободных бланков не осталось. Выберите другую пачку"
+        else:
+            detail = "Свободные бланки не найдены. Заведите диапазон номеров в разделе «Бланки»"
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=detail)
     return BlankFormRead.model_validate(enrich_form_for_read(db, form))
 
 
@@ -336,11 +362,13 @@ def get_exact_form(
     number: str = Query(...),
     strict_only: bool = Query(default=False),
     batch_part_id: int | None = Query(default=None),
+    outside_parts: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> BlankFormRead:
     blank_type = resolve_blank_type_for_series(blank_type, series)
     _check_center_access(current_user, center_id)
+    _check_part_choice(batch_part_id, outside_parts)
     try:
         form = get_form_by_printed_number(
             db,
@@ -350,6 +378,7 @@ def get_exact_form(
             number_input=number,
             strict_only=strict_only,
             batch_part_id=batch_part_id,
+            outside_parts=outside_parts,
         )
     except BlankRangeInvalidError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
