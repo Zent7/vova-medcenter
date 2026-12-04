@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Iterable
@@ -1385,6 +1386,286 @@ def clear_free_center_blanks(
         user_id=user_id or 1,
         center_id=center_id,
         payload_json={**result, "free_by_type": free_by_type},
+    )
+    return result
+
+
+# Номер бланка хранится в INTEGER: номера больше этого в базе нет.
+MAX_BLANK_NUMBER_VALUE = 2_147_483_647
+
+
+@dataclass(frozen=True)
+class BlankClearRange:
+    """Номера медцентра для выборочной очистки: один номер или диапазон.
+
+    Номера одного типа бланка от number_from до number_to включительно; у одного
+    номера они равны. series_spellings=None — любая серия, иначе написания
+    серии, которые есть в медцентре: серию сравниваем без учёта регистра, потому
+    что справки хранят её так, как её выбрали или ввели («086У» или «086у»).
+    """
+
+    blank_type: str
+    number_from: int
+    number_to: int
+    series: str | None = None
+    series_spellings: tuple[str, ...] | None = None
+
+    def as_payload(self) -> dict[str, object]:
+        return {
+            "blank_type": self.blank_type,
+            "series": self.series,
+            "number_from": self.number_from,
+            "number_to": self.number_to,
+        }
+
+
+def _center_forms_condition(center_id: int):
+    """Номера медцентра: его собственные и номера его партий, как у полной очистки."""
+
+    center_batch_ids = select(BlankBatch.id).where(BlankBatch.center_id == center_id)
+    return or_(BlankForm.center_id == center_id, BlankForm.batch_id.in_(center_batch_ids))
+
+
+def _clear_type_condition(blank_type: str):
+    """Тип бланка как в фильтре раздела: справки на бумаге отдельно от «Водительской»."""
+
+    if blank_type == BLANK_VIEW_PAPER_CERTIFICATES:
+        return and_(BlankForm.blank_type == BLANK_TYPE_DRIVER_MEDICAL_CERTIFICATE, _paper_certificate_forms())
+    if blank_type == BLANK_TYPE_DRIVER_MEDICAL_CERTIFICATE:
+        return and_(BlankForm.blank_type == blank_type, _not_paper_certificate_forms())
+    return BlankForm.blank_type == blank_type
+
+
+def _clear_range_condition(clear_range: BlankClearRange):
+    conditions = [
+        _clear_type_condition(clear_range.blank_type),
+        BlankForm.number_value >= clear_range.number_from,
+        BlankForm.number_value <= clear_range.number_to,
+    ]
+    if clear_range.series_spellings is not None:
+        conditions.append(BlankForm.series.in_(clear_range.series_spellings))
+    return and_(*conditions)
+
+
+def _parse_clear_number(value: str | int | None) -> int:
+    """Номер из окна очистки: только цифры.
+
+    parse_number_input отбрасывает всё, кроме цифр: «АА000005» стал бы номером 5
+    любой серии, а «5-10» — номером 510. Для удаления так нельзя, серию вводят в
+    отдельное поле.
+    """
+
+    if isinstance(value, int):
+        return value
+    text = str(value or "").strip()
+    if not text:
+        raise BlankRangeInvalidError("Не указан номер")
+    if not re.fullmatch(r"[0-9]+", text):
+        raise BlankRangeInvalidError(f"Номер вводите только цифрами, без серии: {text}")
+    return int(text)
+
+
+def resolve_clear_range(
+    db: Session,
+    *,
+    center_id: int,
+    blank_type: str | None,
+    series: str | None,
+    number_from: str | int | None,
+    number_to: str | int | None,
+) -> BlankClearRange:
+    """Проверяет выбор из окна очистки: тип бланка, серию и номер или диапазон.
+
+    Пустой number_to — один номер number_from. Пустая серия — любая серия.
+    """
+
+    blank_type_code = str(blank_type or "").strip()
+    if not blank_type_code:
+        raise BlankRangeInvalidError("Выберите тип бланка")
+    if blank_type_code != BLANK_VIEW_PAPER_CERTIFICATES and get_blank_type(db, blank_type_code) is None:
+        raise BlankRangeInvalidError(f"Неизвестный тип бланка: {blank_type_code}")
+
+    first = _parse_clear_number(number_from)
+    last = first if str("" if number_to is None else number_to).strip() == "" else _parse_clear_number(number_to)
+    if first < 0 or last < 0:
+        raise BlankRangeInvalidError("Номер не может быть отрицательным")
+    if last < first:
+        raise BlankRangeInvalidError("Последний номер диапазона меньше первого")
+    if first > MAX_BLANK_NUMBER_VALUE:
+        raise BlankRangeInvalidError(f"Слишком большой номер: {first}")
+    last = min(last, MAX_BLANK_NUMBER_VALUE)
+
+    series_clean = str(series or "").strip()
+    lookup_type = (
+        BLANK_TYPE_DRIVER_MEDICAL_CERTIFICATE if blank_type_code == BLANK_VIEW_PAPER_CERTIFICATES else blank_type_code
+    )
+    # «ЛМК» в поле серии называет тип бланка: на бланках ЛМК серии нет.
+    if normalize_lookup_series(lookup_type, series_clean) is None:
+        series_clean = ""
+    spellings: tuple[str, ...] | None = None
+    if series_clean:
+        target = series_clean.casefold()
+        existing = db.execute(
+            select(BlankForm.series)
+            .where(
+                _center_forms_condition(center_id),
+                _clear_type_condition(blank_type_code),
+                BlankForm.series.is_not(None),
+            )
+            .distinct()
+        ).scalars()
+        spellings = tuple(sorted({value for value in existing if value.strip().casefold() == target}))
+
+    return BlankClearRange(
+        blank_type=blank_type_code,
+        number_from=first,
+        number_to=last,
+        series=series_clean or None,
+        series_spellings=spellings,
+    )
+
+
+def preview_center_blanks_clear(
+    db: Session,
+    *,
+    center_id: int,
+    clear_range: BlankClearRange | None = None,
+) -> dict[str, object]:
+    """Сколько номеров и в каких статусах попадёт под очистку; ничего не меняет.
+
+    Окно очистки показывает это до подтверждения. Без диапазона считаются все
+    номера медцентра, как у полной очистки.
+    """
+
+    condition = _center_forms_condition(center_id)
+    if clear_range is not None:
+        condition = and_(condition, _clear_range_condition(clear_range))
+
+    counts = {
+        BLANK_STATUS_FREE: 0,
+        BLANK_STATUS_ISSUED: 0,
+        BLANK_STATUS_SPOILED: 0,
+        BLANK_STATUS_CANCELLED: 0,
+    }
+    total = 0
+    for status, count in db.execute(
+        select(BlankForm.status, func.count(BlankForm.id)).where(condition).group_by(BlankForm.status)
+    ).all():
+        total += int(count or 0)
+        if status in counts:
+            counts[status] = int(count or 0)
+
+    preview: dict[str, object] = {"total": total, **counts, "first_number": None, "last_number": None, "series": []}
+    if clear_range is not None and total:
+        numbers = select(BlankForm.full_number).where(condition).limit(1)
+        preview["first_number"] = db.execute(
+            numbers.order_by(BlankForm.number_value.asc(), BlankForm.id.asc())
+        ).scalar_one_or_none()
+        preview["last_number"] = db.execute(
+            numbers.order_by(BlankForm.number_value.desc(), BlankForm.id.desc())
+        ).scalar_one_or_none()
+        preview["series"] = sorted(
+            set(db.execute(select(BlankForm.series).where(condition).distinct()).scalars()),
+            key=lambda value: (value is not None, value or ""),
+        )
+    return preview
+
+
+def clear_center_blank_range(
+    db: Session,
+    *,
+    center_id: int,
+    clear_range: BlankClearRange,
+    only_free: bool,
+    user_id: int | None,
+) -> dict[str, int]:
+    """Удаляет из базы один номер или диапазон номеров медцентра.
+
+    only_free — как «Очистить свободные»: удаляются только свободные номера, а
+    выданные, испорченные и аннулированные остаются вместе с историей выдачи.
+    Иначе — как «Очистить бланки»: номера удаляются в любом статусе, документы
+    остаются и теряют только ссылку на номер (напечатанный номер хранится в
+    blank_number_snapshot). Удалённые номера можно завести заново. Пачки и
+    партии, в которых после этого не осталось номеров, удаляются; другие партии
+    медцентра не трогаются.
+    """
+
+    in_range = and_(_center_forms_condition(center_id), _clear_range_condition(clear_range))
+    targets = and_(in_range, BlankForm.status == BLANK_STATUS_FREE) if only_free else in_range
+    target_ids = select(BlankForm.id).where(targets)
+
+    status_counts = {
+        status: int(count or 0)
+        for status, count in db.execute(
+            select(BlankForm.status, func.count(BlankForm.id)).where(in_range).group_by(BlankForm.status)
+        ).all()
+    }
+    touched = db.execute(select(BlankForm.batch_id, BlankForm.batch_part_id).where(targets).distinct()).all()
+    batch_ids = sorted({batch_id for batch_id, _part_id in touched if batch_id is not None})
+    part_ids = sorted({part_id for _batch_id, part_id in touched if part_id is not None})
+
+    detached_generated = db.execute(
+        update(GeneratedDocument)
+        .where(GeneratedDocument.blank_form_id.in_(target_ids))
+        .values(blank_form_id=None)
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    detached_client = db.execute(
+        update(ClientDocument)
+        .where(ClientDocument.blank_form_id.in_(target_ids))
+        .values(blank_form_id=None)
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    forms_deleted = db.execute(
+        delete(BlankForm).where(targets).execution_options(synchronize_session=False)
+    ).rowcount
+
+    emptied_batch_ids: list[int] = []
+    if batch_ids:
+        emptied_batch_ids = list(
+            db.execute(
+                select(BlankBatch.id).where(
+                    BlankBatch.id.in_(batch_ids),
+                    BlankBatch.deleted_at.is_(None),
+                    ~select(BlankForm.id).where(BlankForm.batch_id == BlankBatch.id).exists(),
+                )
+            ).scalars()
+        )
+    # Номера ссылаются на пачки, поэтому пустые пачки удаляются после номеров.
+    if part_ids or emptied_batch_ids:
+        db.execute(
+            delete(BlankBatchPart)
+            .where(
+                or_(BlankBatchPart.id.in_(part_ids), BlankBatchPart.batch_id.in_(emptied_batch_ids)),
+                ~select(BlankForm.id).where(BlankForm.batch_part_id == BlankBatchPart.id).exists(),
+            )
+            .execution_options(synchronize_session=False)
+        )
+    if emptied_batch_ids:
+        db.execute(
+            update(BlankBatch)
+            .where(BlankBatch.id.in_(emptied_batch_ids))
+            .values(deleted_at=datetime.utcnow())
+            .execution_options(synchronize_session=False)
+        )
+    db.flush()
+
+    result = {
+        "batches_deleted": len(emptied_batch_ids),
+        "forms_deleted": int(forms_deleted or 0),
+        "documents_detached": int(detached_generated or 0) + int(detached_client or 0),
+        "forms_kept": (
+            sum(count for status, count in status_counts.items() if status != BLANK_STATUS_FREE) if only_free else 0
+        ),
+    }
+    write_audit_log(
+        db,
+        entity_type="center",
+        entity_id=center_id,
+        action="clear_free_blanks" if only_free else "clear_blanks",
+        user_id=user_id or 1,
+        center_id=center_id,
+        payload_json={**result, "range": clear_range.as_payload(), "forms_by_status": status_counts},
     )
     return result
 

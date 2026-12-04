@@ -652,6 +652,50 @@ body[data-page="blanks"] .blanks-page__actions {
   grid-column: 1 / -1;
 }
 
+/* Окно очистки бланков: один номер, диапазон или весь медцентр. У .field и
+   .visit-form__grid свой display, поэтому скрытые поля прячем явно. */
+.blank-clear-form [hidden] {
+  display: none !important;
+}
+
+.blank-clear-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 0;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px 12px;
+}
+
+.blank-clear-scope legend {
+  font-weight: 700;
+  padding: 0 4px;
+}
+
+.blank-clear-scope label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.blank-clear-form .blank-clear-scope input {
+  width: auto;
+}
+
+/* Тип и серия в первом ряду, номера «с» и «по» — во втором. */
+.blank-clear-form .visit-form__grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 520px) {
+  .blank-clear-form .visit-form__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .tabs {
   display: flex;
   gap: 10px;

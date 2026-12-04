@@ -77,39 +77,383 @@
     return window.appState?.auth?.roleCode === "admin";
   }
 
-  async function runBlanksClear({ path, question, doneMessage }) {
-    const data = window.data || {};
-    if (data.blanksClearing) return;
-    const answer = window.prompt(`${question}\n\nЧтобы подтвердить, введите слово ${BLANKS_CLEAR_CONFIRM_WORD}`, "");
-    if (answer === null) return;
-    if (answer.trim().toUpperCase() !== BLANKS_CLEAR_CONFIRM_WORD) {
-      window.showToast?.(`Очистка отменена: слово ${BLANKS_CLEAR_CONFIRM_WORD} не введено`);
-      return;
+  // Обе кнопки очистки открывают одно окно: в нём выбирают один номер, диапазон
+  // номеров или все номера медцентра. Окно заранее показывает, сколько номеров и в
+  // каких статусах попадёт под удаление, и просит ввести слово ОЧИСТИТЬ.
+  const BLANKS_CLEAR_MODES = {
+    free: {
+      path: "/blanks/clear-free",
+      title: "Очистить свободные",
+      intro:
+        "Удаляются только свободные номера. Выданные, испорченные и аннулированные номера остаются вместе с историей выдачи.",
+      submitLabel: "Удалить свободные",
+    },
+    all: {
+      path: "/blanks/clear",
+      title: "Очистить бланки",
+      intro:
+        "Номера удаляются в любом статусе вместе с историей выдачи. Напечатанные документы остаются, но теряют связь с номером бланка.",
+      submitLabel: "Удалить номера",
+    },
+  };
+
+  const BLANKS_CLEAR_SCOPES = [
+    { value: "number", label: "Один номер" },
+    { value: "range", label: "Диапазон номеров" },
+    { value: "center", label: "Все номера медцентра" },
+  ];
+
+  // Номер и диапазон удаляет отдельный запрос, а не /blanks/clear с лишними полями:
+  // сервер старой версии ответит на него 404 и ничего не удалит, а не очистит
+  // весь медцентр.
+  const BLANKS_CLEAR_RANGE_PATH = "/blanks/clear-range";
+
+  function buildBlanksClearRequest(mode, selection, centerId) {
+    const config = BLANKS_CLEAR_MODES[mode];
+    if (selection.scope === "center") return { path: config.path, body: { center_id: centerId } };
+    return {
+      path: BLANKS_CLEAR_RANGE_PATH,
+      body: { center_id: centerId, ...selection.payload, only_free: mode === "free" },
+    };
+  }
+
+  function humanizeBlanksError(error, fallback) {
+    return window.humanizeApiError
+      ? window.humanizeApiError(error, fallback)
+      : String(error?.message || error || fallback);
+  }
+
+  function getClearTypeOptions() {
+    const types = Array.isArray(window.data?.blanksTypes) ? window.data.blanksTypes : [];
+    return [
+      ...types.map((item) => ({ code: item.code, name: item.name })),
+      { code: PAPER_CERTIFICATES_CODE, name: PAPER_CERTIFICATES_NAME },
+    ];
+  }
+
+  // Подсказки для поля «Серия»: серии заведённых партий выбранного типа бланка.
+  function getClearSeriesOptions(typeCode) {
+    const batches = Array.isArray(window.data?.blanksBatches) ? window.data.blanksBatches : [];
+    const series = batches
+      .filter((batch) =>
+        typeCode === PAPER_CERTIFICATES_CODE
+          ? batch.is_paper_certificate
+          : batch.blank_type === typeCode && !batch.is_paper_certificate,
+      )
+      .map((batch) => String(batch.series || "").trim())
+      .filter(Boolean);
+    return [...new Set(series)].sort((left, right) => left.localeCompare(right, "ru"));
+  }
+
+  // Номера сравниваем строками: «000010» больше «9», а длинный номер не теряет точность.
+  function compareNumberStrings(left, right) {
+    const a = left.replace(/^0+(?=\d)/, "");
+    const b = right.replace(/^0+(?=\d)/, "");
+    return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+  }
+
+  function readBlanksClearSelection(form) {
+    const scope = form.elements.scope?.value || "number";
+    if (scope === "center") return { scope, payload: {} };
+
+    const blankType = String(form.elements.blank_type?.value || "").trim();
+    const series = String(form.elements.series?.value || "").trim();
+    const numberFrom = String(form.elements.number_from?.value || "").trim();
+    const numberTo = scope === "range" ? String(form.elements.number_to?.value || "").trim() : numberFrom;
+    if (!blankType) return { scope, error: "Выберите тип бланка.", incomplete: true };
+    if (!numberFrom) {
+      return {
+        scope,
+        error: scope === "range" ? "Укажите первый номер диапазона." : "Укажите номер бланка.",
+        incomplete: true,
+      };
+    }
+    if (!numberTo) return { scope, error: "Укажите последний номер диапазона.", incomplete: true };
+    if (!NUMBER_ONLY_RE.test(numberFrom) || !NUMBER_ONLY_RE.test(numberTo)) {
+      return { scope, error: "Номер вводите только цифрами, без серии. Серию впишите в поле «Серия»." };
+    }
+    if (compareNumberStrings(numberTo, numberFrom) < 0) {
+      return { scope, error: "Последний номер диапазона меньше первого." };
+    }
+    return {
+      scope,
+      payload: { blank_type: blankType, series: series || null, number_from: numberFrom, number_to: numberTo },
+    };
+  }
+
+  function describeBlanksClearPreview(mode, scope, preview) {
+    const count = (key) => Number(preview?.[key] || 0);
+    const total = count("total");
+    const free = count("free");
+    const kept = total - free;
+    if (!total) {
+      if (scope === "center") return "В этом медцентре номеров бланков нет.";
+      return scope === "range"
+        ? "В этом диапазоне номеров нет. Проверьте тип бланка, серию и номера."
+        : "Такого номера в этом медцентре нет. Проверьте тип бланка, серию и номер.";
     }
 
-    data.blanksClearing = true;
-    window.renderApp?.();
-    try {
-      const centerId = await window.resolveWorkspaceCenterId?.();
-      const result = await window.apiRequest(path, {
-        method: "POST",
-        body: JSON.stringify({ center_id: Number(centerId) }),
-      });
-      window.appState.blanksFormOpen = false;
-      window.appState.blanksHistorySearch = "";
-      resetFormsPage();
-      window.persistDemoState?.();
-      window.showToast?.(doneMessage(result));
-    } catch (error) {
-      window.showToast?.(
-        window.humanizeApiError
-          ? window.humanizeApiError(error, "Не удалось очистить бланки")
-          : String(error?.message || error || "Не удалось очистить бланки"),
+    const lines = [];
+    const first = preview?.first_number;
+    const last = preview?.last_number;
+    if (first) lines.push(first === last ? `Номер ${first}` : `Номера с ${first} по ${last}`);
+    const byStatus = [
+      ["свободных", free],
+      ["выданных", count("issued")],
+      ["испорченных", count("spoiled")],
+      ["аннулированных", count("cancelled")],
+    ]
+      .filter(([, value]) => value)
+      .map(([label, value]) => `${label} ${value}`);
+    lines.push(`Найдено номеров: ${total}${byStatus.length ? ` — ${byStatus.join(", ")}` : ""}.`);
+    const series = Array.isArray(preview?.series) ? preview.series : [];
+    if (series.length > 1) {
+      lines.push(
+        `Серии: ${series.map((item) => item || "без серии").join(", ")}. ` +
+          "Чтобы удалить номера одной серии, впишите её в поле «Серия».",
       );
-    } finally {
-      data.blanksClearing = false;
-      await loadBlanksData({ force: true });
     }
+    if (mode === "free") {
+      lines.push(free ? `Будет удалено свободных номеров: ${free}.` : "Свободных среди них нет — удалять нечего.");
+      if (kept) lines.push(`Останутся с историей выдачи: ${kept}. Их удаляет кнопка «Очистить бланки».`);
+      if (free) {
+        lines.push(
+          scope === "center"
+            ? "Партии и пачки, где не останется номеров, исчезнут."
+            : "Партия или пачка, где не останется номеров, исчезнет. Удалённые номера можно завести заново через «Добавить».",
+        );
+      }
+    } else {
+      lines.push(`Будет удалено номеров: ${total}.`);
+      if (kept) {
+        lines.push(
+          `История выдачи ${total === 1 ? "этого номера" : "этих номеров"} тоже удалится, напечатанные документы останутся.`,
+        );
+      }
+      lines.push(
+        scope === "center"
+          ? "Все партии и пачки медцентра удалятся, автонумерация начнётся с 1. Нумерация справок ЛМК не меняется."
+          : "Партия или пачка, где не останется номеров, исчезнет. Удалённые номера можно завести заново через «Добавить».",
+      );
+    }
+    return lines.join("\n");
+  }
+
+  function describeBlanksClearResult(mode, scope, result) {
+    const deleted = Number(result?.forms_deleted || 0);
+    const batches = Number(result?.batches_deleted || 0);
+    const kept = Number(result?.forms_kept || 0);
+    if (scope === "center") {
+      return mode === "free"
+        ? `Свободные бланки удалены: номеров ${deleted}, пустых партий ${batches}`
+        : `Бланки очищены: удалено партий ${batches}, номеров ${deleted}`;
+    }
+    if (!deleted) {
+      return kept
+        ? `Ничего не удалено: свободных номеров нет, выданные и испорченные остались (${kept})`
+        : "Ничего не удалено: таких номеров нет";
+    }
+    let text = `${mode === "free" ? "Удалено свободных номеров" : "Удалено номеров"}: ${deleted}`;
+    if (batches) text += `, пустых партий: ${batches}`;
+    if (kept) text += `. Остались с историей выдачи: ${kept}`;
+    return text;
+  }
+
+  function openBlanksClearDialog(mode) {
+    const config = BLANKS_CLEAR_MODES[mode];
+    const data = window.data || {};
+    if (!config || data.blanksClearing) return;
+
+    const centerName = window.getWorkspaceCenterName?.() || window.appState?.centerFilter || "Медцентр";
+    // Медцентр берём при открытии окна: при смене медцентра окно закрывается.
+    const centerIdPromise = Promise.resolve().then(() => window.resolveWorkspaceCenterId?.());
+    centerIdPromise.catch(() => {});
+    const types = getClearTypeOptions();
+    const filterType = window.appState?.blanksFilterType;
+    const selectedType = types.some((item) => item.code === filterType) ? filterType : types[0]?.code || "";
+
+    window.openActionModal(
+      `${config.title} — ${centerName}`,
+      `
+      <form id="blanksClearForm" class="blank-split-form blank-clear-form" novalidate>
+        <p>${esc(config.intro)}</p>
+        <fieldset class="blank-clear-scope">
+          <legend>Что очистить</legend>
+          ${BLANKS_CLEAR_SCOPES.map(
+            (scope, index) => `
+            <label><input type="radio" name="scope" value="${scope.value}" ${index === 0 ? "checked" : ""} /> ${esc(scope.label)}</label>`,
+          ).join("")}
+        </fieldset>
+        <div class="visit-form__grid" data-clear-fields>
+          <label class="field">
+            <span>Тип бланка</span>
+            <select name="blank_type">
+              ${types
+                .map((item) => `<option value="${esc(item.code)}" ${item.code === selectedType ? "selected" : ""}>${esc(item.name)}</option>`)
+                .join("")}
+            </select>
+          </label>
+          <label class="field">
+            <span>Серия</span>
+            <input name="series" list="blanksClearSeriesOptions" placeholder="Любая" autocomplete="off" />
+            <datalist id="blanksClearSeriesOptions" data-clear-series-options></datalist>
+          </label>
+          <label class="field">
+            <span data-clear-from-label>Номер</span>
+            <input name="number_from" inputmode="numeric" placeholder="000001" autocomplete="off" />
+          </label>
+          <label class="field" data-clear-to-field hidden>
+            <span>Номер по</span>
+            <input name="number_to" inputmode="numeric" placeholder="000010" autocomplete="off" />
+          </label>
+        </div>
+        <p class="muted" data-clear-fields-hint>Номер вводите без серии, как при добавлении партии. Пустая серия — любая серия этого типа.</p>
+        <div class="blank-split-preview" data-clear-preview aria-live="polite"></div>
+        <label class="field">
+          <span>Чтобы подтвердить, введите слово ${BLANKS_CLEAR_CONFIRM_WORD}</span>
+          <input name="confirm_word" autocomplete="off" />
+        </label>
+        <p class="muted">Вернуть удалённое нельзя.</p>
+        <div data-clear-error class="form-error" role="alert" hidden></div>
+        <div class="visit-form__actions">
+          <button type="button" class="ghost-button" data-clear-cancel>Отмена</button>
+          <button type="submit" class="ghost-button danger-button">${esc(config.submitLabel)}</button>
+        </div>
+      </form>`,
+      "modal--blank-split modal--blank-clear",
+    );
+
+    const form = document.getElementById("blanksClearForm");
+    if (!form) return;
+    const fields = form.querySelector("[data-clear-fields]");
+    const fieldsHint = form.querySelector("[data-clear-fields-hint]");
+    const toField = form.querySelector("[data-clear-to-field]");
+    const fromLabel = form.querySelector("[data-clear-from-label]");
+    const seriesOptions = form.querySelector("[data-clear-series-options]");
+    const preview = form.querySelector("[data-clear-preview]");
+    const errorBox = form.querySelector("[data-clear-error]");
+    let saving = false;
+    let previewTimer = null;
+    let previewRequest = 0;
+
+    const showError = (message) => {
+      errorBox.textContent = message;
+      errorBox.hidden = false;
+    };
+
+    const refreshPreview = () => {
+      window.clearTimeout?.(previewTimer);
+      const request = ++previewRequest;
+      const selection = readBlanksClearSelection(form);
+      if (selection.error) {
+        preview.textContent = selection.incomplete ? "" : selection.error;
+        return;
+      }
+      preview.textContent = "Считаю номера…";
+      previewTimer = window.setTimeout(async () => {
+        try {
+          const centerId = await centerIdPromise;
+          const result = await window.apiRequest("/blanks/clear/preview", {
+            method: "POST",
+            body: JSON.stringify({ center_id: Number(centerId), ...selection.payload }),
+          });
+          if (request === previewRequest) preview.textContent = describeBlanksClearPreview(mode, selection.scope, result);
+        } catch (error) {
+          if (request === previewRequest) preview.textContent = humanizeBlanksError(error, "Не удалось посчитать номера");
+        }
+      }, 300);
+    };
+
+    const applyType = () => {
+      seriesOptions.innerHTML = getClearSeriesOptions(form.elements.blank_type?.value || "")
+        .map((series) => `<option value="${esc(series)}"></option>`)
+        .join("");
+    };
+
+    const applyScope = () => {
+      const scope = form.elements.scope?.value || "number";
+      fields.hidden = scope === "center";
+      fieldsHint.hidden = scope === "center";
+      toField.hidden = scope !== "range";
+      fromLabel.textContent = scope === "range" ? "Номер с" : "Номер";
+      errorBox.hidden = true;
+      refreshPreview();
+    };
+
+    form.addEventListener("change", (event) => {
+      const name = event.target?.name;
+      if (name === "scope") applyScope();
+      if (name === "blank_type") {
+        applyType();
+        refreshPreview();
+      }
+    });
+    form.addEventListener("input", (event) => {
+      const name = event.target?.name;
+      if (!["series", "number_from", "number_to", "confirm_word"].includes(name)) return;
+      errorBox.hidden = true;
+      if (name !== "confirm_word") refreshPreview();
+    });
+    form.querySelector("[data-clear-cancel]").addEventListener("click", () => window.closeActionModal());
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (saving) return;
+      const selection = readBlanksClearSelection(form);
+      if (selection.error) {
+        showError(selection.error);
+        return;
+      }
+      if (String(form.elements.confirm_word?.value || "").trim().toUpperCase() !== BLANKS_CLEAR_CONFIRM_WORD) {
+        showError(`Чтобы подтвердить удаление, введите слово ${BLANKS_CLEAR_CONFIRM_WORD}.`);
+        form.elements.confirm_word?.focus?.();
+        return;
+      }
+
+      saving = true;
+      errorBox.hidden = true;
+      window.clearTimeout?.(previewTimer);
+      previewRequest += 1;
+      const controls = [...form.querySelectorAll("input, select, button")];
+      controls.forEach((control) => {
+        control.disabled = true;
+      });
+      data.blanksClearing = true;
+      window.renderApp?.();
+      let cleared = false;
+      try {
+        const centerId = await centerIdPromise;
+        const request = buildBlanksClearRequest(mode, selection, Number(centerId));
+        const result = await window.apiRequest(request.path, {
+          method: "POST",
+          body: JSON.stringify(request.body),
+        });
+        cleared = true;
+        if (document.getElementById("blanksClearForm") === form) window.closeActionModal();
+        window.appState.blanksFormOpen = false;
+        window.appState.blanksHistorySearch = "";
+        resetFormsPage();
+        window.persistDemoState?.();
+        window.showToast?.(describeBlanksClearResult(mode, selection.scope, result));
+      } catch (error) {
+        showError(humanizeBlanksError(error, "Не удалось очистить бланки"));
+      } finally {
+        saving = false;
+        controls.forEach((control) => {
+          control.disabled = false;
+        });
+        data.blanksClearing = false;
+        if (cleared) {
+          await loadBlanksData({ force: true });
+        } else {
+          window.renderApp?.();
+        }
+      }
+    });
+
+    applyType();
+    applyScope();
+    form.elements.number_from?.focus?.();
   }
 
   function getFormsPage() {
@@ -995,43 +1339,8 @@
       loadBlanksData({ force: true });
     });
 
-    document.querySelector("[data-blanks-clear-free]")?.addEventListener("click", () => {
-      const data = window.data || {};
-      const centerName = window.getWorkspaceCenterName?.() || window.appState?.centerFilter || "Медцентр";
-      const freeCount = (Array.isArray(data.blanksStats) ? data.blanksStats : []).reduce(
-        (total, item) => total + Number(item.free || 0),
-        0,
-      );
-      return runBlanksClear({
-        path: "/blanks/clear-free",
-        question:
-          `Удалить все свободные бланки медцентра «${centerName}»?\n\n` +
-          `Будут удалены свободные номера (${freeCount}) всех типов. Выданные, испорченные и аннулированные ` +
-          "номера и история выдачи останутся. Партии и пачки без номеров исчезнут. " +
-          "Удалённые номера можно завести заново через «Добавить». Вернуть удалённое нельзя.",
-        doneMessage: (result) =>
-          `Свободные бланки удалены: номеров ${Number(result?.forms_deleted || 0)}, пустых партий ${Number(result?.batches_deleted || 0)}`,
-      });
-    });
-
-    document.querySelector("[data-blanks-clear]")?.addEventListener("click", () => {
-      const data = window.data || {};
-      const centerName = window.getWorkspaceCenterName?.() || window.appState?.centerFilter || "Медцентр";
-      const batchesCount = Array.isArray(data.blanksBatches) ? data.blanksBatches.length : 0;
-      const formsCount = (Array.isArray(data.blanksStats) ? data.blanksStats : []).reduce(
-        (total, item) => total + Number(item.total || 0),
-        0,
-      );
-      return runBlanksClear({
-        path: "/blanks/clear",
-        question:
-          `Очистить все бланки медцентра «${centerName}»?\n\n` +
-          `Будут удалены партии (${batchesCount}) и номера (${formsCount}) вместе с историей выдачи. ` +
-          "Уже напечатанные документы останутся. Нумерация справок ЛМК не меняется. Вернуть удалённое нельзя.",
-        doneMessage: (result) =>
-          `Бланки очищены: удалено партий ${Number(result?.batches_deleted || 0)}, номеров ${Number(result?.forms_deleted || 0)}`,
-      });
-    });
+    document.querySelector("[data-blanks-clear-free]")?.addEventListener("click", () => openBlanksClearDialog("free"));
+    document.querySelector("[data-blanks-clear]")?.addEventListener("click", () => openBlanksClearDialog("all"));
 
     document.querySelector("[data-blanks-show-info]")?.addEventListener("click", () => {
       window.appState.blanksTab = "overview";

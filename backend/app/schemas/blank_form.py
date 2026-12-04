@@ -142,11 +142,64 @@ class BlankClearRequest(BaseModel):
     center_id: int
 
 
+class BlankClearRangeRequest(BaseModel):
+    """Один номер или диапазон номеров одного типа бланка медцентра.
+
+    Отдельный запрос, а не поля в BlankClearRequest: сервер старой версии
+    пропустил бы незнакомые поля и очистил весь медцентр. Пустая серия — любая
+    серия, пустой number_to — один номер number_from. only_free — как «Очистить
+    свободные»: удаляются только свободные номера.
+    """
+
+    center_id: int
+    blank_type: str
+    series: str | None = None
+    number_from: str | int
+    number_to: str | int | None = None
+    only_free: bool
+
+
+class BlankClearPreviewRequest(BaseModel):
+    """Без типа бланка и номеров — все номера медцентра, как у полной очистки."""
+
+    center_id: int
+    blank_type: str | None = None
+    series: str | None = None
+    number_from: str | int | None = None
+    number_to: str | int | None = None
+
+    def selects_numbers(self) -> bool:
+        """Выбран один номер или диапазон, а не весь медцентр."""
+
+        return any(
+            str(value).strip()
+            for value in (self.blank_type, self.series, self.number_from, self.number_to)
+            if value is not None
+        )
+
+
 class BlankClearResult(BaseModel):
     center_id: int
     batches_deleted: int
     forms_deleted: int
     documents_detached: int
+    # «Очистить свободные» для номера или диапазона: сколько выданных,
+    # испорченных и аннулированных номеров в нём осталось.
+    forms_kept: int = 0
+
+
+class BlankClearPreview(BaseModel):
+    """Что попадёт под очистку: номера по статусам. Ничего не удаляет."""
+
+    center_id: int
+    total: int
+    free: int
+    issued: int
+    spoiled: int
+    cancelled: int
+    first_number: str | None = None
+    last_number: str | None = None
+    series: list[str | None] = Field(default_factory=list)
 
 
 class BlankStatsItem(BaseModel):

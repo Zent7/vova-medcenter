@@ -12,6 +12,9 @@ from app.schemas.blank_form import (
     BlankBatchPartRead,
     BlankBatchPartSplitRequest,
     BlankBatchRead,
+    BlankClearPreview,
+    BlankClearPreviewRequest,
+    BlankClearRangeRequest,
     BlankClearRequest,
     BlankClearResult,
     BlankFormRead,
@@ -23,6 +26,7 @@ from app.schemas.blank_form import (
     BlankTypeRead,
 )
 from app.services.blank_forms import (
+    BlankClearRange,
     BlankNotFreeError,
     BlankPartNameInvalidError,
     BlankPartNotFoundError,
@@ -30,6 +34,7 @@ from app.services.blank_forms import (
     BlankRangeInvalidError,
     BlankRangeOverlapError,
     BlankServiceError,
+    clear_center_blank_range,
     clear_center_blanks,
     clear_free_center_blanks,
     create_auto_number_form,
@@ -46,9 +51,11 @@ from app.services.blank_forms import (
     list_forms,
     list_forms_page,
     manual_pick_form,
+    preview_center_blanks_clear,
     release_form,
     rename_batch_part,
     resolve_blank_type_for_series,
+    resolve_clear_range,
     split_batch_into_parts,
     spoil_form,
     stats as compute_stats,
@@ -457,6 +464,84 @@ def clear_free_blanks_endpoint(
     result = clear_free_center_blanks(db, center_id=payload.center_id, user_id=current_user.id)
     db.commit()
     return BlankClearResult(center_id=payload.center_id, **result)
+
+
+def _clear_range_for_center(
+    db: Session,
+    *,
+    center_id: int,
+    blank_type: str | None,
+    series: str | None,
+    number_from: str | int | None,
+    number_to: str | int | None,
+) -> BlankClearRange:
+    if db.get(Center, center_id) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Медцентр не найден")
+    try:
+        return resolve_clear_range(
+            db,
+            center_id=center_id,
+            blank_type=blank_type,
+            series=series,
+            number_from=number_from,
+            number_to=number_to,
+        )
+    except BlankServiceError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/clear-range", response_model=BlankClearResult)
+def clear_range_endpoint(
+    payload: BlankClearRangeRequest,
+    current_user: User = Depends(require_blank_clear_access),
+    db: Session = Depends(get_db),
+) -> BlankClearResult:
+    """Удаляет один номер или диапазон номеров медцентра; only_free — только свободные."""
+
+    clear_range = _clear_range_for_center(
+        db,
+        center_id=payload.center_id,
+        blank_type=payload.blank_type,
+        series=payload.series,
+        number_from=payload.number_from,
+        number_to=payload.number_to,
+    )
+    result = clear_center_blank_range(
+        db,
+        center_id=payload.center_id,
+        clear_range=clear_range,
+        only_free=payload.only_free,
+        user_id=current_user.id,
+    )
+    db.commit()
+    return BlankClearResult(center_id=payload.center_id, **result)
+
+
+@router.post("/clear/preview", response_model=BlankClearPreview)
+def clear_preview_endpoint(
+    payload: BlankClearPreviewRequest,
+    _current_user: User = Depends(require_blank_clear_access),
+    db: Session = Depends(get_db),
+) -> BlankClearPreview:
+    """Сколько номеров и в каких статусах попадёт под очистку; ничего не удаляет."""
+
+    if not payload.selects_numbers():
+        if db.get(Center, payload.center_id) is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Медцентр не найден")
+        clear_range = None
+    else:
+        clear_range = _clear_range_for_center(
+            db,
+            center_id=payload.center_id,
+            blank_type=payload.blank_type,
+            series=payload.series,
+            number_from=payload.number_from,
+            number_to=payload.number_to,
+        )
+    return BlankClearPreview(
+        center_id=payload.center_id,
+        **preview_center_blanks_clear(db, center_id=payload.center_id, clear_range=clear_range),
+    )
 
 
 @router.get("/stats", response_model=BlankStatsResponse)
