@@ -71,6 +71,58 @@
   const BLANKS_CLEAR_CONFIRM_WORD = "ОЧИСТИТЬ";
   let blanksSearchTimer = null;
 
+  // Номер последнего запроса списка номеров. Поиск уходит на сервер по мере ввода, и
+  // ответ на «00» мог прийти позже ответа на «000123» и подменить его. Показываем
+  // только ответ на последний запрос; номер берёт и полная загрузка раздела.
+  let blanksFormsRequestId = 0;
+
+  // Раздел перерисовывается целиком (renderApp заменяет innerHTML), и строка поиска
+  // каждый раз создаётся заново. Из «Номеров бланков» фокус уходил после первой же
+  // цифры — ответ на поиск перерисовывал страницу, и остальные цифры терялись, — а в
+  // «Истории выдачи» курсор прыгал в конец номера, и следующая цифра вставала не туда.
+  // Перед перерисовкой запоминаем, в какой строке поиска и где стоял курсор, после
+  // неё возвращаем его в новую строку.
+  const BLANKS_SEARCH_FIELDS = ["[data-blanks-search]", "[data-blanks-history-search]"];
+  let focusedSearchField = null;
+
+  function getPageDocument() {
+    return typeof document === "undefined" ? null : document;
+  }
+
+  function rememberFocusedSearchField() {
+    focusedSearchField = null;
+    const active = getPageDocument()?.activeElement;
+    if (!active || typeof active.matches !== "function") return;
+    const selector = BLANKS_SEARCH_FIELDS.find((item) => active.matches(item));
+    if (!selector) return;
+    focusedSearchField = {
+      selector,
+      selectionStart: active.selectionStart,
+      selectionEnd: active.selectionEnd,
+      selectionDirection: active.selectionDirection,
+    };
+  }
+
+  function restoreFocusedSearchField() {
+    const saved = focusedSearchField;
+    focusedSearchField = null;
+    const pageDocument = getPageDocument();
+    if (!saved || !pageDocument) return;
+    // Фокус, который за время перерисовки ушёл в другое поле, не отнимаем.
+    const active = pageDocument.activeElement;
+    if (active && active !== pageDocument.body && active !== pageDocument.documentElement) return;
+    const input = pageDocument.querySelector(saved.selector);
+    if (!input || typeof input.focus !== "function") return;
+    input.focus();
+    const length = String(input.value ?? "").length;
+    const position = (value) => (Number.isInteger(value) ? Math.min(value, length) : length);
+    try {
+      input.setSelectionRange?.(position(saved.selectionStart), position(saved.selectionEnd), saved.selectionDirection || "none");
+    } catch {
+      // Поле без выделения текста: курсор остаётся там, где его поставил браузер.
+    }
+  }
+
   // Очистка удаляет номера медцентра без возможности вернуть, поэтому обе
   // кнопки очистки доступны только админу — это же проверяет бэкенд.
   function canClearBlanks() {
@@ -481,6 +533,23 @@
     return params.toString();
   }
 
+  function applyFormsPage(forms) {
+    const data = window.data;
+    data.blanksForms = Array.isArray(forms?.items) ? forms.items : [];
+    data.blanksFormsTotal = Number(forms?.total || 0);
+    data.blanksFormsLimit = Number(forms?.limit || BLANKS_FORMS_PAGE_SIZE);
+    data.blanksFormsOffset = Number(forms?.offset || 0);
+  }
+
+  // Номера могли кончиться раньше открытой страницы: тогда открываем последнюю.
+  function moveToLastFormsPageIfBeyond() {
+    const totalPages = Math.max(1, Math.ceil(Number(window.data?.blanksFormsTotal || 0) / BLANKS_FORMS_PAGE_SIZE));
+    if (getFormsPage() <= totalPages) return false;
+    window.appState.blanksFormsPage = totalPages;
+    window.persistDemoState?.();
+    return true;
+  }
+
   async function loadBlanksData(options = {}) {
     const force = options.force === true;
     const data = window.data;
@@ -516,6 +585,7 @@
     try {
       const centerQuery = new URLSearchParams({ center_id: String(centerId) }).toString();
       const formsQuery = buildFormsPageQuery(centerId);
+      const formsRequestId = ++blanksFormsRequestId;
       const historyQuery = new URLSearchParams({
         center_id: String(centerId),
         status: "issued",
@@ -533,19 +603,16 @@
       data.blanksTypes = Array.isArray(types) ? types : [];
       data.blanksStats = Array.isArray(stats?.items) ? stats.items : [];
       data.blanksBatches = Array.isArray(batches) ? batches : [];
-      data.blanksForms = Array.isArray(forms?.items) ? forms.items : [];
+      // Пока шла загрузка, поиск, фильтр или страница могли смениться: свежий список
+      // номеров тогда приносит свой запрос, а этот ответ уже устарел.
+      const formsAreCurrent = formsRequestId === blanksFormsRequestId;
+      if (formsAreCurrent) applyFormsPage(forms);
       data.blanksHistoryForms = Array.isArray(historyForms) ? historyForms : [];
-      data.blanksFormsTotal = Number(forms?.total || 0);
-      data.blanksFormsLimit = Number(forms?.limit || BLANKS_FORMS_PAGE_SIZE);
-      data.blanksFormsOffset = Number(forms?.offset || 0);
       data.blanksLmkNumbering = numbering && typeof numbering === "object" ? numbering : null;
       data.blanksLoaded = true;
       data.blanksCenterId = Number(centerId);
 
-      const totalPages = Math.max(1, Math.ceil(data.blanksFormsTotal / BLANKS_FORMS_PAGE_SIZE));
-      if (getFormsPage() > totalPages) {
-        window.appState.blanksFormsPage = totalPages;
-        window.persistDemoState?.();
+      if (formsAreCurrent && moveToLastFormsPageIfBeyond()) {
         data.blanksLoading = false;
         await loadBlanksData({ force: true });
         return;
@@ -560,6 +627,58 @@
         window.renderApp?.();
       }
     }
+  }
+
+  // Ответ нужен, только если после него не ушёл новый запрос и медцентр не сменился.
+  function isCurrentFormsRequest(requestId, centerId) {
+    const data = window.data;
+    return (
+      requestId === blanksFormsRequestId &&
+      Boolean(data?.blanksLoaded) &&
+      Number(data?.blanksCenterId) === Number(centerId)
+    );
+  }
+
+  // Поиск, фильтры и страницы меняют только список номеров, его и перечитываем одним
+  // запросом. Полная загрузка тянет ещё остатки, партии и всю историю выдачи; поиску
+  // она отвечала секундами, а набранное за это время не уходило на сервер вовсе:
+  // loadBlanksData() молча пропускает вызов, пока идёт прежняя загрузка.
+  async function loadBlanksFormsPage() {
+    const data = window.data;
+    if (!data) return;
+    if (!data.blanksLoaded) {
+      await loadBlanksData({ force: true });
+      return;
+    }
+
+    let centerId = null;
+    try {
+      centerId = await window.resolveWorkspaceCenterId?.();
+    } catch (error) {
+      data.blanksError = window.humanizeApiError
+        ? window.humanizeApiError(error, "Не удалось определить текущий медцентр")
+        : String(error?.message || error || "Не удалось определить текущий медцентр");
+      if (window.appState?.page === "blanks") window.renderApp?.();
+      return;
+    }
+
+    const requestId = ++blanksFormsRequestId;
+    try {
+      const forms = await window.apiRequest(`/blanks/forms/page?${buildFormsPageQuery(centerId)}`);
+      if (!isCurrentFormsRequest(requestId, centerId)) return;
+      applyFormsPage(forms);
+      data.blanksError = "";
+      if (moveToLastFormsPageIfBeyond()) {
+        await loadBlanksFormsPage();
+        return;
+      }
+    } catch (error) {
+      if (!isCurrentFormsRequest(requestId, centerId)) return;
+      data.blanksError = window.humanizeApiError
+        ? window.humanizeApiError(error, "Не удалось загрузить номера бланков")
+        : String(error?.message || error || "Не удалось загрузить номера бланков");
+    }
+    if (window.appState?.page === "blanks") window.renderApp?.();
   }
 
   function parseNumbering(value) {
@@ -1278,6 +1397,8 @@
   }
 
   function renderBlanksPage() {
+    // renderApp() зовёт эту функцию, пока на экране ещё прежняя страница с полем в фокусе.
+    rememberFocusedSearchField();
     const data = window.data || {};
     const appState = window.appState || {};
     const centerName = window.getWorkspaceCenterName?.() || appState.centerFilter || "Медцентр";
@@ -1323,6 +1444,8 @@
   }
 
   function bindBlanksHandlers() {
+    // Новая страница уже на экране: возвращаем курсор в строку поиска.
+    restoreFocusedSearchField();
     if (window.appState?.page !== "blanks") return;
 
     document.querySelector("[data-blanks-open-split]")?.addEventListener("click", () => openBatchSplitForm());
@@ -1380,14 +1503,14 @@
       window.appState.blanksFilterStatus = event.target.value || "all";
       resetFormsPage();
       window.persistDemoState?.();
-      loadBlanksData({ force: true });
+      loadBlanksFormsPage();
     });
 
     document.querySelector("[data-blanks-filter-type]")?.addEventListener("change", (event) => {
       window.appState.blanksFilterType = event.target.value || "all";
       resetFormsPage();
       window.persistDemoState?.();
-      loadBlanksData({ force: true });
+      loadBlanksFormsPage();
     });
 
     document.querySelector("[data-blanks-search]")?.addEventListener("input", (event) => {
@@ -1396,7 +1519,7 @@
       window.persistDemoState?.();
       window.clearTimeout(blanksSearchTimer);
       blanksSearchTimer = window.setTimeout(() => {
-        loadBlanksData({ force: true });
+        loadBlanksFormsPage();
       }, 250);
     });
 
@@ -1405,18 +1528,15 @@
         const nextPage = Number.parseInt(button.dataset.blanksFormsPage || "1", 10);
         window.appState.blanksFormsPage = Number.isFinite(nextPage) && nextPage > 0 ? nextPage : 1;
         window.persistDemoState?.();
-        loadBlanksData({ force: true });
+        loadBlanksFormsPage();
       });
     });
 
+    // История ищет по уже загруженному списку и перерисовывается на каждую цифру;
+    // курсор остаётся там, где его поставили (restoreFocusedSearchField), а не в конце.
     document.querySelector("[data-blanks-history-search]")?.addEventListener("input", (event) => {
       window.appState.blanksHistorySearch = event.target.value || "";
       window.renderApp?.();
-      const searchInput = document.querySelector("[data-blanks-history-search]");
-      if (searchInput) {
-        searchInput.focus();
-        searchInput.setSelectionRange(searchInput.value.length, searchInput.value.length);
-      }
     });
 
     document.getElementById("blanksLmkNumberForm")?.addEventListener("submit", async (event) => {
