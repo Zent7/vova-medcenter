@@ -209,6 +209,8 @@ let clientSearchTimer = null;
 // Перерисовка на время печати договора откладывается, см. holdRenderApp().
 let renderAppHoldCount = 0;
 let renderAppSkipped = false;
+// Было ли на прошлой проверке открыто окно или карточка, см. scrollDashboardToTopAfterOverlayClosed().
+let dashboardOverlayWasOpen = false;
 let clientSearchRequestId = 0;
 let clientSearchAbortController = null;
 let clientRowClickTimer = null;
@@ -13222,6 +13224,33 @@ function focusClientSearch() {
   input.setSelectionRange(caretPosition, caretPosition);
 }
 
+function isDashboardOverlayOpen() {
+  return Boolean(
+    appState.doctorExamModal?.isOpen ||
+      data.sportCard?.isOpen ||
+      data.servicePlaceholder?.isOpen ||
+      (actionModal && !actionModal.classList.contains("hidden")),
+  );
+}
+
+// Главная после действия открывается сверху: свежие обращения стоят в начале
+// списка. Сама страница поднималась только там, где таблица перегружалась
+// целиком (сохранение клиента, поиск, кнопка «Главная»). После карточки врача
+// или председателя, окна клиента и печати она оставалась на середине, и список
+// приходилось каждый раз листать вверх. Поэтому, когда на Главной закрывается
+// последнее открытое окно или карточка, страница возвращается наверх. Выбор
+// строки окна не открывает и страницу не двигает. Окно, закрытое ради
+// следующего (печать из карточки председателя), наверх не поднимает: карточка
+// еще открыта.
+function scrollDashboardToTopAfterOverlayClosed() {
+  const overlayOpen = isDashboardOverlayOpen();
+  const overlayClosed = dashboardOverlayWasOpen && !overlayOpen;
+  dashboardOverlayWasOpen = overlayOpen;
+  if (overlayClosed && appState.page === "dashboard") {
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }
+}
+
 function updateDashboardStickyOffset() {
   if (appState.page !== "dashboard") {
     document.documentElement.style.removeProperty("--dashboard-shell-sticky-top");
@@ -13629,7 +13658,11 @@ function bindContentEvents() {
       if (!Number.isFinite(nextPage) || nextPage < 1 || nextPage === appState.dashboardPage) return;
       appState.dashboardPage = nextPage;
       persistDemoState();
-      await loadDashboardDoctorStatuses(getVisibleDashboardClients());
+      // Новая страница уже нарисована: показываем ее с первой строки, а не с
+      // кнопок перехода внизу таблицы.
+      const statusesLoaded = loadDashboardDoctorStatuses(getVisibleDashboardClients());
+      window.scrollTo({ top: 0, behavior: "auto" });
+      await statusesLoaded;
     });
   });
 
@@ -15570,6 +15603,8 @@ function renderApp() {
     window.requestAnimationFrame(updateDashboardStickyOffset);
   }
 
+  scrollDashboardToTopAfterOverlayClosed();
+
   if (appState.page === "dashboard" && !appState.restoreInputId) {
     window.setTimeout(focusClientSearch, 0);
   }
@@ -15578,6 +15613,15 @@ function renderApp() {
 window.addEventListener("resize", () => {
   window.requestAnimationFrame(updateDashboardStickyOffset);
 });
+
+// Окно действий прячут классом в десятке мест, часто без перерисовки: крестик,
+// фон, сохранение клиента, печать. Следим за самим классом.
+if (actionModal && typeof MutationObserver === "function") {
+  new MutationObserver(scrollDashboardToTopAfterOverlayClosed).observe(actionModal, {
+    attributes: true,
+    attributeFilter: ["class"],
+  });
+}
 
 // Переводит программу в другой медцентр: сбрасывает всё, что относилось к
 // прежнему, и заново грузит данные нового. Зовётся при выборе в переключателе и
