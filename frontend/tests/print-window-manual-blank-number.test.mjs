@@ -15,8 +15,9 @@ const SERIES = "41";
 
 // Окно «Печать результатов» водительской справки: строгая серия, две пачки; по умолчанию
 // оператор раньше выбрал пачку 12, storedPart: null — пачка ещё не выбрана.
-function driverWindow({ storedPart = "12", preentered = false } = {}) {
-  const calls = [], messages = [], nodes = new Map();
+// original — первоначальный бланк обращения для «Печать дубликата»; без него сервер отвечает 404.
+function driverWindow({ storedPart = "12", preentered = false, original = null } = {}) {
+  const calls = [], posts = [], messages = [], warnings = [], nodes = new Map();
   let html = "";
   const forms = new Map();
   const form = (id, number) => {
@@ -28,12 +29,28 @@ function driverWindow({ storedPart = "12", preentered = false } = {}) {
     { id: 12, part_no: 1, number_from: 501, number_to: 1000, free_count: 499, issued_count: 1 },
     { id: 13, part_no: 2, number_from: 1001, number_to: 1500, free_count: 500, issued_count: 0 },
   ] };
+  // Кнопки сторон без id лежат под ключом «variant:driver_front».
+  const select = (selector) => {
+    if (selector.startsWith("#")) return nodes.has(selector.slice(1)) ? [nodes.get(selector.slice(1))] : [];
+    if (selector === "[data-driver-print-variant]") return [...nodes.values()].filter((node) => node.dataset.driverPrintVariant);
+    return [];
+  };
   const context = vm.createContext({
-    URLSearchParams, console,
+    URLSearchParams,
+    console: { log: console.log, error: console.error, warn: (...args) => warnings.push(args) },
     window: { localStorage: { getItem: () => storedPart, setItem() {}, removeItem() {} } },
-    document: { getElementById: (id) => nodes.get(id), querySelectorAll: () => [] },
+    document: {
+      getElementById: (id) => nodes.get(id),
+      querySelectorAll: (selector) => selector.split(",").flatMap((part) => select(part.trim())),
+    },
     appState: { auth: { userId: 5 } },
-    data: { documentTemplatesLoaded: true },
+    data: {
+      documentTemplatesLoaded: true,
+      documentTemplates: [
+        { id: 21, file_name: "водительская лицевая.xls" },
+        { id: 22, file_name: "водительская обратн ст.xls" },
+      ],
+    },
     BLANK_TYPE_DRIVER_MEDICAL_CERTIFICATE: "driver_medical_certificate",
     BLANK_TYPE_LMK_MEDICAL_CERTIFICATE: "lmk_medical_certificate",
     BLANK_TYPE_GIMS_MEDICAL_CERTIFICATE: "gims_medical_certificate",
@@ -56,8 +73,14 @@ function driverWindow({ storedPart = "12", preentered = false } = {}) {
     renderPrintCenterContext: (name) => `<strong>${name}</strong>`,
     humanizeApiError: (error) => error.message,
     showToast: (message) => messages.push(message),
+    // Печать стороны бланка: документ формирует сервер, лист печатает агент ПК.
+    prepareVisitDoctorExamsForDocuments: async () => {},
+    registerGeneratedDocument: (result) => ({ id: result.generated_document_id, title: "Водительская справка" }),
+    printGeneratedDocumentDirectly: async () => "printed",
     refreshDocumentWorkflowState: async () => {},
-    apiRequest: async (path) => {
+    openDocumentTargetWindow: () => null,
+    actionModal: { classList: { add() {} } },
+    apiRequest: async (path, options = {}) => {
       calls.push(path);
       const url = new URL(path, "http://test");
       if (url.pathname === "/blanks/series") return [{ series: SERIES, free_count: 499 }];
@@ -74,6 +97,15 @@ function driverWindow({ storedPart = "12", preentered = false } = {}) {
       if (pick) return forms.get(Number(pick[1]));
       const spoil = url.pathname.match(/^\/blanks\/forms\/(\d+)\/spoil$/);
       if (spoil) return { ...forms.get(Number(spoil[1])), status: "spoiled" };
+      if (url.pathname === "/blanks/forms/duplicate-original") {
+        if (original) return original;
+        throw Object.assign(new Error("В этом обращении справка ещё не выдана"), { status: 404 });
+      }
+      if (url.pathname === "/documents/print") {
+        posts.push(JSON.parse(options.body));
+        return { generated_document_id: 900 + posts.length, message: "Отправлено на печать" };
+      }
+      if (url.pathname === "/documents/print-result") return {};
       throw new Error(`Unexpected request ${path}`);
     },
     openActionModal(_title, content) {
@@ -81,10 +113,13 @@ function driverWindow({ storedPart = "12", preentered = false } = {}) {
       nodes.clear();
       for (const [, attrs] of content.matchAll(/<(?:input|button|select)\b([^>]*)>/g)) {
         const id = attrs.match(/\bid="([^"]+)"/)?.[1];
-        if (!id) continue;
-        nodes.set(id, {
+        const variant = attrs.match(/\bdata-driver-print-variant="([^"]+)"/)?.[1];
+        if (!id && !variant) continue;
+        nodes.set(id || `variant:${variant}`, {
           value: attrs.match(/\bvalue="([^"]*)"/)?.[1] ?? "",
+          title: attrs.match(/\btitle="([^"]*)"/)?.[1] ?? "",
           disabled: /\bdisabled\b/.test(attrs),
+          dataset: variant ? { driverPrintVariant: variant } : {},
           handlers: {},
           addEventListener(event, handler) { this.handlers[event] = handler; },
         });
@@ -92,10 +127,12 @@ function driverWindow({ storedPart = "12", preentered = false } = {}) {
     },
   });
   vm.runInContext([
+    between("const RU_DATE_FORMAT_OPTIONS = {", "function formatDateTime("),
+    between("function formatApiDate(", "function joinClientName("),
+    between("const DRIVER_PRINT_VARIANTS = [", "const PREENTERED_BLANK_SERIES = ["),
     between("function isStrictDriverBlankSeries(", "function buildServiceSeriesAbbreviation("),
     between("function getDriverPrintSeriesPickerOptions(", "function closeDriverPrintSeriesPicker("),
-    between("function getDriverPrintBlankParts(", "function renderDriverPrintResultPrompt("),
-    between("function getBlankBatchPartStorageKey(", "function renderDocumentHistory("),
+    between("function getDriverPrintBlankParts(", "function renderDocumentHistory("),
   ].join("\n"), context);
 
   const number = () => nodes.get("driverBlankNumber").value;
@@ -106,9 +143,20 @@ function driverWindow({ storedPart = "12", preentered = false } = {}) {
   };
   const click = (id) => nodes.get(id).handlers.click();
   const choosePack = (value) => nodes.get("driverBatchPart").handlers.change({ target: { value } });
+  const node = (id) => nodes.get(id);
   const requests = (pathname) => calls.filter((path) => new URL(path, "http://test").pathname === pathname);
-  return { context, calls, messages, html: () => html, number, type, click, choosePack, requests };
+  return { context, calls, posts, messages, warnings, html: () => html, number, type, click, choosePack, node, requests };
 }
+
+// Справка ВУ, выданная этому обращению: серия 41, номер 000123. Сервер отдаёт время в UTC:
+// 20.11 в 21:30 UTC — это уже 21.11 по Москве.
+const ORIGINAL = {
+  id: 123,
+  series: SERIES,
+  full_number: `${SERIES}000123`,
+  status: "issued",
+  issued_at: "2026-11-20T21:30:00Z",
+};
 
 test("в окне печати нет полей «Серия, номер, дата первоначального бланка»", async () => {
   for (const options of [{}, { preselectedSeries: SERIES, selectedCertificateType: "095", legacyCertificateFlow: true }]) {
@@ -119,14 +167,76 @@ test("в окне печати нет полей «Серия, номер, да�
   }
 });
 
-test("в окне печати остаётся кнопка «Печать дубликата»", async () => {
-  // Кнопка пока без действия, но клиника попросила оставить её на месте (декабрь 2026).
+test("«Печать дубликата» неактивна, пока в обращении не выдана справка", async () => {
   const w = driverWindow();
   await w.context.openDriverPrintFlow();
-  assert.match(
-    w.html(),
-    /<button type="button" class="driver-print-classic__button driver-print-classic__button--duplicate" disabled>Печать дубликата<\/button>/,
-  );
+  const [lookup] = w.requests("/blanks/forms/duplicate-original");
+  assert.deepEqual(Object.fromEntries(new URL(lookup, "http://test").searchParams), {
+    blank_type: "driver_medical_certificate",
+    encounter_id: "100",
+    center_id: "3",
+  });
+  await w.click("driverFindBlank");
+  assert.equal(w.number(), "000501");
+  assert.equal(w.node("driverPrintDuplicate").disabled, true);
+  assert.equal(w.node("driverPrintDuplicate").title, "Дубликат печатают в обращении, где справка уже выдана");
+  assert.doesNotMatch(w.html(), /Первоначальный бланк/);
+  assert.deepEqual(w.warnings, [], "ответ 404 — обычный случай, консоль молчит");
+});
+
+test("«Печать дубликата» включается на новом свободном номере и называет первоначальный бланк", async () => {
+  const w = driverWindow({ original: ORIGINAL });
+  await w.context.openDriverPrintFlow();
+  assert.match(w.html(), /Первоначальный бланк: 41 000123 от 21\.11\.2026/);
+  assert.equal(w.node("driverPrintDuplicate").disabled, true, "пока номер не выбран, печатать не на чем");
+  assert.equal(w.node("driverPrintDuplicate").title, "Дубликат печатается на новом бланке: нажмите «Найти номер»");
+
+  await w.click("driverFindBlank");
+  assert.equal(w.node("driverPrintDuplicate").disabled, false);
+  assert.equal(w.node("driverPrintDuplicate").title, "Напечатать дубликат утраченной справки на выбранном новом бланке");
+
+  w.type("000700");
+  assert.equal(w.node("driverPrintDuplicate").disabled, true, "правленый номер сначала проверяют");
+});
+
+test("на самом первоначальном бланке «Печать дубликата» не включается", async () => {
+  const w = driverWindow({ original: ORIGINAL });
+  await w.context.openDriverPrintFlow();
+  w.type("000123");
+  await w.click("driverPickManualNumber");
+  assert.equal(w.number(), "000123");
+  assert.equal(w.node("driverPrintDuplicate").disabled, true);
+});
+
+test("дубликат: лицевая сторона нового бланка со ссылкой на первоначальный, затем оборот того же номера", async () => {
+  const w = driverWindow({ original: ORIGINAL });
+  await w.context.openDriverPrintFlow();
+  await w.click("driverFindBlank");
+  await w.click("driverPrintDuplicate");
+  assert.deepEqual(w.posts, [{
+    template_id: 21,
+    client_id: 10,
+    encounter_id: 100,
+    blank_form_id: 501,
+    print_variant: "driver_front",
+    duplicate_of_blank_form_id: 123,
+  }]);
+
+  // Лист проверяют, как у обычной справки, и печатают оборот.
+  assert.match(w.html(), /id="driverFrontCheckYes"/);
+  await w.click("driverFrontCheckYes");
+  assert.equal(w.requests("/documents/print-result").length, 1);
+  assert.equal(w.messages.at(-1), "Лицевая сторона подтверждена. Для второй стороны нажмите «Печатать оборот».");
+  assert.equal(w.number(), "000501");
+  assert.equal(w.node("variant:driver_back").disabled, false);
+  await w.click("variant:driver_back");
+  assert.deepEqual(w.posts[1], {
+    template_id: 22,
+    client_id: 10,
+    encounter_id: 100,
+    blank_form_id: 501,
+    print_variant: "driver_back",
+  });
 });
 
 test("«Найти номер» проверяет вписанный вручную номер и не заменяет его первым свободным", async () => {

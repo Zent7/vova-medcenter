@@ -6,11 +6,11 @@ import vm from "node:vm";
 
 const source = readFileSync(resolve(import.meta.dirname, "../public/demo/blanks-page.js"), "utf8");
 
-function renderHistory({ search = "", forms = [] } = {}) {
+function renderHistory({ search = "", forms = [], tab = "history" } = {}) {
   const window = {
     appState: {
       page: "blanks",
-      blanksTab: "history",
+      blanksTab: tab,
       blanksHistorySearch: search,
     },
     data: {
@@ -113,4 +113,35 @@ test("issued blank history shows one empty search result", () => {
   assert.match(html, /Найдено: 0/);
   assert.match(html, /Документ с таким номером не найден/);
   assert.doesNotMatch(html, /data-blank-history-group/);
+});
+
+test("a duplicate blank names the original blank and its issue date", () => {
+  const forms = [
+    {
+      id: 5,
+      blank_type: "driver",
+      full_number: "41000501",
+      status: "issued",
+      client_full_name: "Иванов Иван",
+      document_label: "Справка водителя",
+      issued_at: "2026-12-05T10:00:00Z",
+      duplicate_of_form_id: 4,
+      duplicate_of_full_number: "41000123",
+      duplicate_of_issued_at: "2026-11-20T09:30:00Z",
+    },
+    {
+      id: 4,
+      blank_type: "driver",
+      full_number: "41000123",
+      status: "issued",
+      client_full_name: "Иванов Иван",
+      document_label: "Справка водителя",
+      issued_at: "2026-11-20T09:30:00Z",
+    },
+  ];
+  for (const tab of ["history", "forms"]) {
+    const html = renderHistory({ forms, tab });
+    assert.match(html, /Справка водителя<div class="blank-duplicate-of">Дубликат бланка 41000123 от 20\.11\.26<\/div>/, tab);
+    assert.equal(html.match(/blank-duplicate-of/g).length, 1, tab);
+  }
 });

@@ -234,6 +234,8 @@ function driverWindow({ remainingParts }) {
       }
       const pick = url.pathname.match(/^\/blanks\/forms\/(\d+)\/manual-pick$/);
       if (pick) return { id: Number(pick[1]), series: "41", full_number: `41${pick[1].padStart(6, "0")}`, status: "free" };
+      // В обращении справка ещё не выдана: дубликат печатать не с чего.
+      if (url.pathname === "/blanks/forms/duplicate-original") throw Object.assign(new Error("Не найдено"), { status: 404 });
       throw new Error(`Unexpected request ${path}`);
     },
     openActionModal(_title, content) {

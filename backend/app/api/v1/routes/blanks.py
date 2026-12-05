@@ -5,6 +5,7 @@ from app.api.v1.routes.auth import get_current_user
 from app.db.session import get_db
 from app.models.blank_form import BlankBatch, BlankForm
 from app.models.center import Center
+from app.models.encounter import Encounter
 from app.models.user import User
 from app.schemas.blank_form import (
     BlankBatchCreate,
@@ -44,6 +45,7 @@ from app.services.blank_forms import (
     create_batch,
     delete_batch_part,
     enrich_form_for_read,
+    find_duplicate_original,
     get_batch_part,
     get_form_by_printed_number,
     get_next_free_form,
@@ -426,6 +428,40 @@ def get_exact_form(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Бланк с указанными серией и номером не найден",
+        )
+    return BlankFormRead.model_validate(enrich_form_for_read(db, form))
+
+
+@router.get("/forms/duplicate-original", response_model=BlankFormRead)
+def get_duplicate_original_form(
+    blank_type: str = Query(...),
+    encounter_id: int = Query(...),
+    center_id: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> BlankFormRead:
+    """Первоначальный бланк обращения: дубликат утраченной справки ссылается на него.
+
+    center_id — медцентр окна печати; бланки обращения выдаёт только его медцентр.
+    """
+
+    encounter = db.get(Encounter, encounter_id)
+    if encounter is None or encounter.deleted_at is not None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Обращение не найдено")
+    _check_center_access(current_user, encounter.center_id)
+    if center_id is not None and center_id != encounter.center_id:
+        _check_center_access(current_user, center_id)
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Обращение оформлено в другом медцентре")
+    form = find_duplicate_original(
+        db,
+        blank_type=blank_type,
+        client_id=encounter.client_id,
+        encounter_id=encounter.id,
+    )
+    if form is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="В этом обращении справка ещё не выдана: дубликат печатают в обращении, где выдан бланк",
         )
     return BlankFormRead.model_validate(enrich_form_for_read(db, form))
 

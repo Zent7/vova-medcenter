@@ -361,6 +361,7 @@ def generate_document_file(
             print_variant=payload.print_variant,
             template_center_id=payload.template_center_id,
             user_id=current_user.id,
+            duplicate_of_blank_form_id=payload.duplicate_of_blank_form_id,
         )
         db.commit()
         return result
@@ -393,6 +394,7 @@ def print_document_file(
             print_variant=payload.print_variant,
             template_center_id=payload.template_center_id,
             user_id=current_user.id,
+            duplicate_of_blank_form_id=payload.duplicate_of_blank_form_id,
         )
         db.commit()
         return DocumentPrintResponse(

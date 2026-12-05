@@ -57,6 +57,13 @@
     return item?.is_paper_certificate ? PAPER_CERTIFICATES_NAME : getTypeName(item?.blank_type);
   }
 
+  // Бланк выдан дубликатом утраченной справки: номер и дата выдачи первоначального бланка.
+  function renderDuplicateOfNote(item) {
+    if (!item?.duplicate_of_full_number) return "";
+    const issuedAt = item.duplicate_of_issued_at ? ` от ${formatDate(item.duplicate_of_issued_at)}` : "";
+    return `<div class="blank-duplicate-of">Дубликат бланка ${esc(item.duplicate_of_full_number)}${esc(issuedAt)}</div>`;
+  }
+
   function getStatusMeta(status) {
     const map = {
       free: { label: "Свободен", className: "free" },
@@ -1269,7 +1276,7 @@
                                     <tr>
                                       <td><strong>${esc(item.full_number)}</strong></td>
                                       <td>${esc(item.client_full_name || "—")}</td>
-                                      <td>${esc(item.document_label || "—")}</td>
+                                      <td>${esc(item.document_label || "—")}${renderDuplicateOfNote(item)}</td>
                                       <td>${esc(formatDateTime(item.issued_at))}</td>
                                       <td>${esc(item.issued_by_name || "—")}</td>
                                     </tr>
@@ -1370,7 +1377,7 @@
                             <td>${esc(getFormTypeName(item))}</td>
                             <td><span class="blank-status blank-status--${meta.className}">${esc(meta.label)}</span></td>
                             <td>${esc(item.client_full_name || "—")}</td>
-                            <td>${esc(item.document_label || "—")}</td>
+                            <td>${esc(item.document_label || "—")}${renderDuplicateOfNote(item)}</td>
                             <td>${esc(formatDateTime(item.issued_at))}</td>
                             <td>${esc(item.issued_by_name || "—")}</td>
                             <td>${esc(item.spoiled_reason || item.cancelled_reason || "—")}</td>

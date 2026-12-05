@@ -11770,6 +11770,59 @@ async function pickManualDriverBlank(flowState, number) {
   return { ...blank, pickedByHand: true };
 }
 
+// «Печать дубликата»: клиент потерял справку. Дубликат печатают в обращении, где справку
+// выдали, на новом свободном номере, и он ссылается на первоначальный бланк обращения:
+// его номер видно в истории бланков, а XML МИАЦ получает его в duplicateId.
+async function loadDriverDuplicateOriginal(flowState) {
+  flowState.duplicateOriginal = null;
+  const encounterId = Number(flowState.visit?.backendId);
+  if (!encounterId || flowState.blankType !== BLANK_TYPE_DRIVER_MEDICAL_CERTIFICATE) return;
+  try {
+    const query = new URLSearchParams({
+      blank_type: flowState.blankType,
+      encounter_id: String(encounterId),
+      center_id: String(flowState.centerId),
+    });
+    flowState.duplicateOriginal = normalizeDriverPrintBlank(
+      await apiRequest(`/blanks/forms/duplicate-original?${query.toString()}`),
+    );
+  } catch (error) {
+    // 404: в обращении справка ещё не выдана, дубликат печатать не с чего.
+    if (Number(error?.status) !== 404) console.warn("Не удалось найти первоначальный бланк обращения", error);
+  }
+}
+
+// Дубликат ложится на новый свободный номер. Уже выданный обращению номер годится только
+// для второй стороны того же дубликата.
+function isDriverDuplicateBlank(currentBlank, original) {
+  if (!original?.id || !currentBlank?.id || String(currentBlank.id) === String(original.id)) return false;
+  return currentBlank.status === "free" || String(currentBlank.duplicate_of_form_id ?? "") === String(original.id);
+}
+
+function renderDriverDuplicateControls(original, currentBlank, disabled) {
+  const ready = isDriverDuplicateBlank(currentBlank, original);
+  const title = !original?.id
+    ? "Дубликат печатают в обращении, где справка уже выдана"
+    : ready
+      ? "Напечатать дубликат утраченной справки на выбранном новом бланке"
+      : "Дубликат печатается на новом бланке: нажмите «Найти номер»";
+  let note = "";
+  if (original?.id) {
+    const parts = getDriverPrintBlankParts(original, original.series);
+    // Дата выдачи по Москве, как в истории бланков и в XML за день: сервер отдаёт время в UTC.
+    const issuedText = String(original.issued_at || "").trim();
+    const issuedDate = issuedText ? parseTimeZoneAwareIsoDateTime(issuedText) : null;
+    const issuedAt = issuedDate ? issuedDate.toLocaleDateString("ru-RU", RU_DATE_FORMAT_OPTIONS) : formatApiDate(issuedText);
+    note = `<span class="driver-print-classic__duplicate-note">Первоначальный бланк: ${escapeHtml([parts.series, parts.number].filter(Boolean).join(" "))}${issuedAt ? ` от ${escapeHtml(issuedAt)}` : ""}</span>`;
+  }
+  return `
+    <div class="driver-print-classic__duplicate">
+      <button type="button" class="driver-print-classic__button driver-print-classic__button--duplicate" id="driverPrintDuplicate" title="${escapeHtml(title)}" ${disabled || !ready ? "disabled" : ""}>Печать дубликата</button>
+      ${note}
+    </div>
+  `;
+}
+
 async function openDriverPrintFlow(options = {}) {
   ensureVisitsStore();
   // Окно печати открывают из карточки врача и из журнала, и обращение там уже
@@ -11924,6 +11977,7 @@ async function openDriverPrintFlow(options = {}) {
     error: "",
     batchParts: [],
     batchPartId: null,
+    duplicateOriginal: null,
   };
   flowState.selectedCertificateType =
     String(options.selectedCertificateType || "").toLowerCase() ||
@@ -11938,7 +11992,11 @@ async function openDriverPrintFlow(options = {}) {
     flowState.selectedSeries = flowState.selectedSeries || normalizeBlankSeries(seriesOptions[0]?.series);
   }
 
-  await loadDriverFlowBatchParts(flowState);
+  await Promise.all([
+    loadDriverFlowBatchParts(flowState),
+    // Дубликат есть только у справки ВУ, которая печатается лицевой стороной и оборотом.
+    isOrdinaryDriverFlow ? loadDriverDuplicateOriginal(flowState) : null,
+  ]);
 
   // Пачка не выбрана: номер впишут вручную или найдут, выбрав пачку. Ошибкой это не считаем.
   if (
@@ -11962,14 +12020,19 @@ async function openDriverPrintFlow(options = {}) {
     }
   }
 
-  const renderPrintActions = () => {
-    const certificateTypes = flowState.compactCertificateFlow && flowState.selectedCertificateType
+  // Справки, которые печатает окно. Пустой список — справка ВУ: лицевая сторона и оборот.
+  const getFlowCertificateTypes = () => (
+    flowState.compactCertificateFlow && flowState.selectedCertificateType
       ? [flowState.selectedCertificateType]
       : flowState.certificateTypes.length
       ? flowState.certificateTypes
       : flowState.selectedCertificateType
         ? [flowState.selectedCertificateType]
-        : [];
+        : []
+  );
+
+  const renderPrintActions = () => {
+    const certificateTypes = getFlowCertificateTypes();
     if (certificateTypes.length === 1 && certificateTypes[0] === "071") {
       const tractorPrintDisabled = flowState.loading || !flowState.currentBlank?.id || !flowState.template;
       return `
@@ -12102,6 +12165,8 @@ async function openDriverPrintFlow(options = {}) {
     flowState.loading = true;
     flowState.error = "";
     renderFlow();
+    // Дубликат: новый бланк выдаётся со ссылкой на первоначальный бланк обращения.
+    const duplicateOfId = options.duplicateOf?.id ? Number(options.duplicateOf.id) : null;
     try {
       await prepareVisitDoctorExamsForDocuments(flowState.client, flowState.visit);
       const result = await apiRequest("/documents/print", {
@@ -12112,12 +12177,14 @@ async function openDriverPrintFlow(options = {}) {
           encounter_id: flowState.visit.backendId ? Number(flowState.visit.backendId) : null,
           blank_form_id: Number(flowState.currentBlank.id),
           print_variant: variant.id,
+          ...(duplicateOfId ? { duplicate_of_blank_form_id: duplicateOfId } : {}),
         }),
       });
       flowState.currentBlank = {
         ...flowState.currentBlank,
         status: "issued",
         generated_document_id: result.generated_document_id ?? null,
+        ...(duplicateOfId ? { duplicate_of_form_id: duplicateOfId } : {}),
       };
       const printedDocument = registerGeneratedDocument(result, "driver", flowState.client, flowState.visit);
       const printOutcome = await printGeneratedDocumentDirectly(printedDocument, { targetWindow: options.targetWindow });
@@ -12201,6 +12268,7 @@ async function openDriverPrintFlow(options = {}) {
       ["gims", "071", "lmk"].includes(String(visibleCertificateType || "").toLowerCase());
     const blankManagementDisabled = flowState.loading || !flowState.currentBlank?.id;
     const canEnterBlankNumber = canReplaceBlank;
+    const duplicateFlow = isOrdinaryDriverFlow && !getFlowCertificateTypes().length;
 
     openActionModal(
       "Печать результатов:",
@@ -12241,7 +12309,9 @@ async function openDriverPrintFlow(options = {}) {
           ${
             flowState.compactCertificateFlow
               ? ""
-              : '<button type="button" class="driver-print-classic__button driver-print-classic__button--duplicate" disabled>Печать дубликата</button>'
+              : duplicateFlow
+                ? renderDriverDuplicateControls(flowState.duplicateOriginal, flowState.currentBlank, flowState.loading || !flowState.template)
+                : '<button type="button" class="driver-print-classic__button driver-print-classic__button--duplicate" disabled>Печать дубликата</button>'
           }
 
           ${flowState.error || flowState.batchPartsError ? `<div class="driver-print-classic__error">${escapeHtml(flowState.error || flowState.batchPartsError)}</div>` : ""}
@@ -12434,7 +12504,7 @@ async function openDriverPrintFlow(options = {}) {
     document.getElementById("driverBlankNumber")?.addEventListener("input", (event) => {
       flowState.manualNumberDraft = event.target.value;
       flowState.currentBlank = null;
-      document.querySelectorAll("[data-driver-print-variant], [data-driver-print-selected-certificate], #driverReleaseBlank, #driverReplaceSpoiledBlank").forEach((button) => { button.disabled = true; });
+      document.querySelectorAll("[data-driver-print-variant], [data-driver-print-selected-certificate], #driverReleaseBlank, #driverReplaceSpoiledBlank, #driverPrintDuplicate").forEach((button) => { button.disabled = true; });
     });
     document.getElementById("driverBlankNumber")?.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && canEnterBlankNumber) pickManualBlankNumber();
@@ -12453,6 +12523,7 @@ async function openDriverPrintFlow(options = {}) {
             method: "POST",
           });
           await refreshDocumentWorkflowState(flowState.clientId, flowState.visit.backendId || null);
+          if (duplicateFlow) await loadDriverDuplicateOriginal(flowState);
         }
         flowState.currentBlank = null;
         showToast(`Номер ${currentBlank.full_number || ""} освобождён`);
@@ -12494,6 +12565,8 @@ async function openDriverPrintFlow(options = {}) {
         } else {
           throw new Error("Не найден сформированный документ для списания выданного бланка");
         }
+        // Списан выданный обращению бланк: первоначальный бланк для дубликата читаем заново.
+        if (duplicateFlow && currentBlank.status !== "free") await loadDriverDuplicateOriginal(flowState);
 
         flowState.currentBlank = null;
         // Номер вписывали вручную, а своя пачка не выбрана: следующий взять неоткуда, его впишут.
@@ -12541,6 +12614,15 @@ async function openDriverPrintFlow(options = {}) {
         const targetWindow = openDocumentTargetWindow();
         await printVariant(button.dataset.driverPrintVariant || "", { targetWindow });
       });
+    });
+
+    // Дубликат печатается, как справка: лицевая сторона, проверка листа, затем «Печатать оборот»
+    // на том же новом номере. Ссылку на первоначальный бланк новый номер получает с лицевой.
+    document.getElementById("driverPrintDuplicate")?.addEventListener("click", async () => {
+      const original = flowState.duplicateOriginal;
+      if (flowState.loading || !isDriverDuplicateBlank(flowState.currentBlank, original)) return;
+      const targetWindow = openDocumentTargetWindow();
+      await printVariant("driver_front", { targetWindow, duplicateOf: original });
     });
 
     document.querySelectorAll("[data-driver-print-selected-certificate]").forEach((button) => {

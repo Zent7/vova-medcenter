@@ -125,6 +125,14 @@ class BlankForm(TimestampMixin, Base):
         ForeignKey("blank_batch_parts.id"), nullable=True, index=True
     )
 
+    # Бланк выдан дубликатом утраченной справки: ссылка на первоначальный бланк того же
+    # обращения. Дубликат печатают на новом номере, первоначальный бланк остаётся выданным;
+    # его серию и номер МИАЦ получает в duplicateId. NULL — обычная выдача. Очистка бланков
+    # удаляет номера одним запросом, поэтому удалённый первоначальный бланк обнуляет ссылку.
+    duplicate_of_form_id: Mapped[int | None] = mapped_column(
+        ForeignKey("blank_forms.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
     __table_args__ = (
         UniqueConstraint(
             "center_id", "blank_type", "full_number", name="uq_blank_forms_center_type_number"

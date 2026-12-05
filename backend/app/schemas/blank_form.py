@@ -143,6 +143,11 @@ class BlankFormRead(BaseModel):
     document_label: str | None = None
     issued_by_name: str | None = None
 
+    # Бланк выдан дубликатом: первоначальный бланк обращения, его номер и дата выдачи.
+    duplicate_of_form_id: int | None = None
+    duplicate_of_full_number: str | None = None
+    duplicate_of_issued_at: datetime | None = None
+
     # Автономер справки на бумаге (ГТО, 095у и др.): в разделе «Бланки» его
     # показывают отдельно от бланков ВУ, хотя blank_type у него «Водительская».
     is_paper_certificate: bool = False

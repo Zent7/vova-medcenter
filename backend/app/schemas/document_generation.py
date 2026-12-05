@@ -12,6 +12,9 @@ class DocumentGenerateRequest(BaseModel):
     # Не указан — центр обращения. Нужен, когда одному клиенту печатают договор
     # каждого из его центров («Договор Мед-Авто», «Договор Медилэнд»).
     template_center_id: int | None = None
+    # Печать дубликата утраченной справки: выданный этому обращению первоначальный
+    # бланк. Дубликат ложится на новый бланк blank_form_id и ссылается на этот.
+    duplicate_of_blank_form_id: int | None = None
 
 
 class DocumentGenerateResponse(BaseModel):

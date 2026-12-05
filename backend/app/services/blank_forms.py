@@ -153,6 +153,10 @@ class BlankIssuanceContextError(BlankServiceError):
     """Недостаточно контекста для выдачи номерного бланка."""
 
 
+class BlankDuplicateError(BlankServiceError):
+    """Дубликат не выдать: нет первоначального бланка или новый бланк не подходит."""
+
+
 def resolve_blank_type_for_series(blank_type: str, series: str | None) -> str:
     """Correct legacy generic requests for specialized LMK and GIMS series."""
 
@@ -1382,6 +1386,7 @@ def release_form(
         "encounter_id": form.encounter_id,
         "generated_document_id": form.generated_document_id,
         "client_document_id": form.client_document_id,
+        "duplicate_of_form_id": form.duplicate_of_form_id,
     }
 
     generated_query = select(GeneratedDocument).where(GeneratedDocument.blank_form_id == form.id)
@@ -1449,6 +1454,8 @@ def release_form(
     form.cancelled_at = None
     form.cancelled_by_user_id = None
     form.cancelled_reason = None
+    # Свободный номер ничьим дубликатом не служит: его выдадут заново.
+    form.duplicate_of_form_id = None
     db.flush()
 
     write_audit_log(
@@ -2006,6 +2013,99 @@ def issue_next_blank(
     return form
 
 
+def _issued_to_same_encounter(original: BlankForm, form: BlankForm) -> bool:
+    return (
+        original.status == BLANK_STATUS_ISSUED
+        and original.blank_type == form.blank_type
+        and original.client_id == form.client_id
+        and original.encounter_id == form.encounter_id
+    )
+
+
+def _duplicate_root(db: Session, form: BlankForm) -> BlankForm:
+    """Первый бланк цепочки: дубликат дубликата ссылается на тот же первоначальный бланк."""
+
+    seen = {form.id}
+    while form.duplicate_of_form_id is not None and form.duplicate_of_form_id not in seen:
+        original = db.get(BlankForm, form.duplicate_of_form_id)
+        if original is None or not _issued_to_same_encounter(original, form):
+            break
+        seen.add(original.id)
+        form = original
+    return form
+
+
+def find_duplicate_original(
+    db: Session,
+    *,
+    blank_type: str,
+    client_id: int,
+    encounter_id: int,
+) -> BlankForm | None:
+    """Первоначальный бланк, дубликат которого печатают в этом обращении.
+
+    Дубликат печатают в обращении, где справка уже выдана: в нём осмотры и заключение.
+    Берём последний выданный обращению бланк и идём по ссылкам до первого, поэтому и второй
+    дубликат ссылается на первоначальный бланк: его серию и номер МИАЦ ждёт в duplicateId.
+    """
+
+    latest = db.execute(
+        select(BlankForm)
+        .where(
+            BlankForm.blank_type == blank_type,
+            BlankForm.client_id == client_id,
+            BlankForm.encounter_id == encounter_id,
+            BlankForm.status == BLANK_STATUS_ISSUED,
+        )
+        .order_by(BlankForm.issued_at.desc().nulls_last(), BlankForm.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    return _duplicate_root(db, latest) if latest is not None else None
+
+
+def duplicate_original_of(db: Session, form: BlankForm) -> BlankForm | None:
+    """Первоначальный бланк, дубликатом которого выдан этот бланк, или None.
+
+    Ссылка действует, пока первоначальный бланк выдан тому же обращению: освобождённый
+    номер выдадут другому пациенту, и дубликатом его бланк больше не считается.
+    """
+
+    if form.duplicate_of_form_id is None:
+        return None
+    original = db.get(BlankForm, form.duplicate_of_form_id)
+    if original is None or not _issued_to_same_encounter(original, form):
+        return None
+    return original
+
+
+DUPLICATE_NEEDS_NEW_BLANK = "Дубликат печатают на новом бланке. Нажмите «Найти номер», чтобы взять свободный номер."
+
+
+def _duplicate_original_for_issue(
+    db: Session,
+    *,
+    form: BlankForm,
+    original_form_id: int,
+    client_id: int,
+    encounter_id: int,
+) -> BlankForm:
+    original = db.get(BlankForm, original_form_id)
+    if (
+        original is None
+        or original.status != BLANK_STATUS_ISSUED
+        or original.blank_type != form.blank_type
+        or original.client_id != client_id
+        or original.encounter_id != encounter_id
+    ):
+        raise BlankDuplicateError(
+            "Первоначальный бланк не найден среди выданных этому обращению. Откройте окно печати заново."
+        )
+    root = _duplicate_root(db, original)
+    if form.id in {original.id, root.id}:
+        raise BlankDuplicateError(DUPLICATE_NEEDS_NEW_BLANK)
+    return root
+
+
 def issue_specific_blank(
     db: Session,
     *,
@@ -2018,7 +2118,15 @@ def issue_specific_blank(
     client_document_id: int | None = None,
     user_id: int | None = None,
     allow_reuse: bool = False,
+    duplicate_of_form_id: int | None = None,
 ) -> BlankForm:
+    """Выдаёт выбранный оператором номер.
+
+    duplicate_of_form_id — печать дубликата: выданный этому обращению первоначальный бланк.
+    Новый бланк получает ссылку на первый бланк цепочки дубликатов. Сторона того же
+    дубликата (оборот после лицевой) снова берёт уже выданный ему номер.
+    """
+
     if center_id is None:
         raise BlankIssuanceContextError(
             "Нельзя выдать номерной бланк без center_id. Сформируйте документ в контексте обращения."
@@ -2046,12 +2154,26 @@ def issue_specific_blank(
     batch = db.get(BlankBatch, form.batch_id)
     if batch is None or batch.deleted_at is not None:
         raise BlankServiceError("Партия выбранного бланка недоступна")
+    original = (
+        _duplicate_original_for_issue(
+            db,
+            form=form,
+            original_form_id=duplicate_of_form_id,
+            client_id=client_id,
+            encounter_id=encounter_id,
+        )
+        if duplicate_of_form_id is not None
+        else None
+    )
     if (
         allow_reuse
         and form.status == BLANK_STATUS_ISSUED
         and form.client_id == client_id
         and form.encounter_id == encounter_id
     ):
+        # Обычной справкой выданный номер задним числом дубликатом не становится.
+        if original is not None and form.duplicate_of_form_id != original.id:
+            raise BlankDuplicateError(DUPLICATE_NEEDS_NEW_BLANK)
         return form
     if form.status != BLANK_STATUS_FREE:
         raise BlankServiceError("Выбранный бланк уже занят. Найдите следующий свободный номер.")
@@ -2063,8 +2185,23 @@ def issue_specific_blank(
     form.client_document_id = client_document_id
     form.issued_at = datetime.utcnow()
     form.issued_by_user_id = user_id
+    form.duplicate_of_form_id = original.id if original is not None else None
     db.flush()
 
+    payload_json = {
+        "blank_type": form.blank_type,
+        "full_number": form.full_number,
+        "batch_id": form.batch_id,
+        "batch_part_id": form.batch_part_id,
+        "client_id": client_id,
+        "encounter_id": encounter_id,
+        "generated_document_id": generated_document_id,
+        "client_document_id": client_document_id,
+        "mode": "specific",
+    }
+    if original is not None:
+        payload_json["duplicate_of_form_id"] = original.id
+        payload_json["duplicate_of_full_number"] = original.full_number
     write_audit_log(
         db,
         entity_type="blank_form",
@@ -2072,17 +2209,7 @@ def issue_specific_blank(
         action="issue",
         user_id=user_id or 1,
         center_id=form.center_id,
-        payload_json={
-            "blank_type": form.blank_type,
-            "full_number": form.full_number,
-            "batch_id": form.batch_id,
-            "batch_part_id": form.batch_part_id,
-            "client_id": client_id,
-            "encounter_id": encounter_id,
-            "generated_document_id": generated_document_id,
-            "client_document_id": client_document_id,
-            "mode": "specific",
-        },
+        payload_json=payload_json,
     )
     return form
 
@@ -2253,8 +2380,16 @@ def enrich_form_for_read(
         "client_full_name": None,
         "document_label": None,
         "issued_by_name": None,
+        "duplicate_of_form_id": None,
+        "duplicate_of_full_number": None,
+        "duplicate_of_issued_at": None,
         "is_paper_certificate": False,
     }
+    original = duplicate_original_of(db, form)
+    if original is not None:
+        payload["duplicate_of_form_id"] = original.id
+        payload["duplicate_of_full_number"] = original.full_number
+        payload["duplicate_of_issued_at"] = original.issued_at
     if form.blank_type == BLANK_TYPE_DRIVER_MEDICAL_CERTIFICATE and form.series in PAPER_CERTIFICATE_SERIES:
         batch = db.get(BlankBatch, form.batch_id) if form.batch_id else None
         payload["is_paper_certificate"] = batch is not None and is_paper_certificate_series(

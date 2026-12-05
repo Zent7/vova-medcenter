@@ -45,6 +45,8 @@ function harness() {
       if (path.startsWith("/blanks/series?")) return [{ series: null, free_count: 10 }];
       if (path.startsWith("/blanks/batches?")) return [batch];
       if (path.startsWith("/blanks/forms/next?")) return { id: 6727, series: null, full_number: "000006" };
+      // В обращении справка ещё не выдана: дубликат печатать не с чего.
+      if (path.startsWith("/blanks/forms/duplicate-original?")) throw Object.assign(new Error("Не найдено"), { status: 404 });
       throw new Error(`Unexpected request ${path}`);
     },
     openActionModal(_title, content) {

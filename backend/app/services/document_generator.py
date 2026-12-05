@@ -46,6 +46,7 @@ from app.models.service import Service
 from app.schemas.document_generation import DocumentGenerateResponse
 from app.services.audit import write_audit_log
 from app.services.blank_forms import (
+    duplicate_original_of,
     issue_specific_blank,
     issue_next_blank,
     resolve_required_blank_type,
@@ -1047,6 +1048,8 @@ def _build_miac_driver_xml(
     client: Client,
     blank_form: BlankForm,
     exams: list[DoctorExam],
+    *,
+    duplicate_of: BlankForm | None = None,
 ) -> ET.ElementTree:
     chairman, conclusion, conclusion_date, doctor_name = _miac_chairman_values(exams)
     _validate_miac_values(
@@ -1069,9 +1072,10 @@ def _build_miac_driver_xml(
     blank_info = _miac_mb_add(request, "blankInfo")
     _miac_mb_add(blank_info, "id", blank_form.full_number)
     _miac_mb_add(blank_info, "isSpoiled", "false")
+    # Дубликат утраченной справки: серия и номер первоначального бланка в том же виде, что id.
     duplicate = _miac_mb_add(blank_info, "duplicate")
-    _miac_mb_add(duplicate, "isDuplicated", "false")
-    _miac_mb_add(duplicate, "duplicateId")
+    _miac_mb_add(duplicate, "isDuplicated", _bool_text(duplicate_of is not None))
+    _miac_mb_add(duplicate, "duplicateId", duplicate_of.full_number if duplicate_of is not None else "")
 
     client_info = _miac_mb_add(request, "clientInfo")
     _miac_mb_add(client_info, "surname", client.last_name)
@@ -1218,9 +1222,10 @@ def _generate_miac_xml(
     client: Client,
     blank_form: BlankForm,
     exams: list[DoctorExam],
+    duplicate_of: BlankForm | None = None,
 ) -> None:
     if kind == "driver":
-        tree = _build_miac_driver_xml(client, blank_form, exams)
+        tree = _build_miac_driver_xml(client, blank_form, exams, duplicate_of=duplicate_of)
     elif kind == "gims":
         tree = _build_miac_gims_xml(client, blank_form, exams)
     else:
@@ -1294,6 +1299,7 @@ def generate_miac_xml_for_blank(
             client=client,
             blank_form=blank_form,
             exams=exams,
+            duplicate_of=duplicate_original_of(db, blank_form),
         )
     except Exception:
         output_path.unlink(missing_ok=True)
@@ -6489,10 +6495,14 @@ def generate_document(
     print_variant: str | None = None,
     template_center_id: int | None = None,
     user_id: int = 1,
+    duplicate_of_blank_form_id: int | None = None,
 ) -> DocumentGenerateResponse:
     print_variant_value = str(print_variant or "").strip().lower()
     side_print_variants = {"driver_front", "driver_back", "tractor_front", "tractor_back"}
     is_side_print = print_variant_value in side_print_variants
+    # Дубликат печатают в окне водительской справки: сторона бланка на выбранном новом номере.
+    if duplicate_of_blank_form_id is not None and not (is_side_print and blank_form_id is not None):
+        raise ValueError("Дубликат печатается на выбранном новом бланке в окне водительской справки")
     template = None
     if template_id is not None:
         template = db.get(DocumentTemplate, template_id)
@@ -6621,6 +6631,7 @@ def generate_document(
                 encounter_id=encounter.id,
                 user_id=user_id,
                 allow_reuse=True,
+                duplicate_of_form_id=duplicate_of_blank_form_id,
             )
 
         context = build_document_context(
@@ -6693,6 +6704,7 @@ def generate_document(
                 client=client,
                 blank_form=blank_form,
                 exams=document_exams,
+                duplicate_of=duplicate_original_of(db, blank_form),
             )
         elif template.template_type == "xml":
             xml_context = context.copy()
