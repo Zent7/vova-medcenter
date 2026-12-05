@@ -27,8 +27,8 @@ from app.models.staff_schedule_day import StaffScheduleDay
 from app.models.user import Role, User
 from app.services.audit import write_audit_log
 
-# Порядок в таблице: сначала сотрудники, потом председатель. Админ медцентра не имеет, в таблицу не попадает.
-SCHEDULE_ROLE_ORDER = ("employee", "chairman")
+# В таблице только сотрудники. Админ медцентра не имеет, в таблицу не попадает.
+SCHEDULE_ROLE_ORDER = ("employee",)
 # Кто открывает график: админ видит и ставки, сотрудник — только свои медцентры и без денег.
 VIEWER_ROLE_CODES = ("admin", "employee")
 # Цвет медцентра. Известные коды закреплены за слотом, остальные берут цвет по номеру.

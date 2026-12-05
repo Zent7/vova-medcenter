@@ -21,7 +21,7 @@ from app.services.audit import write_audit_log
 router = APIRouter()
 
 TOKEN_PREFIX = "demo-token-"
-SESSION_MANAGER_ROLE_CODES = ("chairman", "admin")
+SESSION_MANAGER_ROLE_CODES = ("admin",)
 SESSION_ENDED_DETAIL = "Сеанс завершен, войдите заново"
 
 
@@ -59,13 +59,12 @@ def require_session_manager(current_user: User = Depends(get_current_user)) -> U
     if current_user.role.code not in SESSION_MANAGER_ROLE_CODES:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Завершать сеансы может только председатель или админ",
+            detail="Завершать сеансы может только админ",
         )
     return current_user
 
 
-# Учетные записи сотрудников и отчеты — только у админа. Председатель ими не
-# пользуется: он работает с осмотрами и бланками. Касса открыта и сотруднику, см.
+# Учетные записи сотрудников и отчеты — только у админа. Касса открыта и сотруднику, см.
 # require_cash_access в payments.py.
 def require_admin(current_user: User = Depends(get_current_user)) -> User:
     if current_user.role.code != "admin":

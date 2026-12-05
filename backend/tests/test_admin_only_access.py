@@ -1,13 +1,13 @@
 """Учетные записи сотрудников и отчеты доступны только админу, касса — админу и сотруднику.
 
-Председатель заходит в программу постоянно, но ни добавлять пользователей, ни видеть
-отчеты и кассу он не должен. Тесты проверяют и саму проверку роли, и то, что ею
-закрыты все маршруты разделов: без этого новый маршрут остался бы открытым.
+Тесты проверяют и саму проверку роли, и то, что ею закрыты все маршруты разделов: без этого
+новый маршрут остался бы открытым.
 
-XML-выгрузки открыты админу и председателю, сотруднику — нет.
+XML-выгрузки открыты только админу.
 
-Врач и оператор теперь одна роль «Сотрудник» (employee) с правами обеих: роли doctor и operator
-больше не назначаются.
+Учетные записи бывают двух ролей: «Сотрудник» (employee) — врач и оператор с правами обеих —
+и «Админ». Роли doctor и operator больше не назначаются, роли «Председатель» (chairman) больше
+нет: учетка с оставшейся в базе строкой этой роли ничего не открывает.
 """
 
 from pathlib import Path
@@ -153,12 +153,12 @@ class AdminOnlyAccessTests(unittest.TestCase):
                 payments_routes._cash_center_id(without_center, None)
             self.assertEqual(raised.exception.status_code, 403)
 
-    def test_xml_exports_are_closed_to_employee(self):
+    def test_xml_exports_are_admin_only(self):
         with self.Session() as db:
-            for login in ("admin", "chairman"):
-                user = self._user(db, login)
-                self.assertEqual(xml_exports_routes.require_xml_export_access(current_user=user).login, login)
-            for login in ("employee",):
+            admin = self._user(db, "admin")
+            self.assertEqual(xml_exports_routes.require_xml_export_access(current_user=admin).login, "admin")
+            # Роли «Председатель» больше нет: оставшаяся в базе строка роли ничего не открывает.
+            for login in ("employee", "chairman"):
                 with self.assertRaises(HTTPException) as raised:
                     xml_exports_routes.require_xml_export_access(current_user=self._user(db, login))
                 self.assertEqual(raised.exception.status_code, 403, login)
@@ -169,10 +169,10 @@ class AdminOnlyAccessTests(unittest.TestCase):
             self.assertIn(
                 xml_exports_routes.require_xml_export_access,
                 _dependency_calls(route.dependant),
-                f"{sorted(route.methods)} {route.path} открыт не только председателю и админу",
+                f"{sorted(route.methods)} {route.path} открыт не только админу",
             )
 
-    def test_admin_creates_and_deletes_staff_but_not_chairman_or_self(self):
+    def test_admin_creates_and_deletes_staff_but_not_self(self):
         with self.Session() as db:
             center = Center(code="center-a", name="Центр")
             db.add(center)
@@ -187,10 +187,17 @@ class AdminOnlyAccessTests(unittest.TestCase):
             staff_routes.delete_staff_user(user_id=created.id, current_user=admin, db=db)
             self.assertIsNone(db.execute(select(User).where(User.login == "new")).scalar_one_or_none())
 
-            for protected in (self._user(db, "chairman"), admin):
-                with self.assertRaises(HTTPException) as raised:
-                    staff_routes.delete_staff_user(user_id=protected.id, current_user=admin, db=db)
-                self.assertEqual(raised.exception.status_code, 400)
+            with self.assertRaises(HTTPException) as raised:
+                staff_routes.delete_staff_user(user_id=admin.id, current_user=admin, db=db)
+            self.assertEqual(raised.exception.status_code, 400)
+            self.assertEqual(raised.exception.detail, "Нельзя удалить свою учетную запись")
+
+            # Учетная запись чужой роли — не сотрудник: ее нет ни в списке, ни среди удаляемых.
+            with self.assertRaises(HTTPException) as raised:
+                staff_routes.delete_staff_user(user_id=self._user(db, "chairman").id, current_user=admin, db=db)
+            self.assertEqual(raised.exception.status_code, 404)
+            listed = {user.login for user in staff_routes.list_staff(_=admin, db=db)}
+            self.assertEqual(listed, {"admin", "employee"})
 
 
     def test_only_employee_and_admin_are_offered_and_listed_first_employee(self):

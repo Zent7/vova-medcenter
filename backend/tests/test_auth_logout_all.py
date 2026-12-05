@@ -27,21 +27,18 @@ class LogoutAllSessionsTests(unittest.TestCase):
         auth_routes.SessionLocal = self.Session
 
         with self.Session() as db:
-            roles = {
-                code: Role(code=code, name=code)
-                for code in ("chairman", "admin", "employee")
-            }
+            roles = {code: Role(code=code, name=code) for code in ("admin", "employee")}
             db.add_all(roles.values())
             db.flush()
             db.add_all(
                 User(
                     role_id=roles[code].id,
-                    login=code,
-                    password_hash=hash_password(f"{code}123"),
-                    full_name=f"Сотрудник {code}",
+                    login=login,
+                    password_hash=hash_password(f"{login}123"),
+                    full_name=f"Сотрудник {login}",
                     is_active=True,
                 )
-                for code in ("chairman", "admin", "employee")
+                for login, code in (("admin", "admin"), ("employee", "employee"), ("olga", "employee"))
             )
             db.commit()
 
@@ -74,15 +71,15 @@ class LogoutAllSessionsTests(unittest.TestCase):
 
     def test_logout_all_ends_every_session_including_the_caller(self):
         employee_token = self._login("employee")
-        chairman_token = self._login("chairman")
+        admin_token = self._login("admin")
 
         with self.Session() as db:
-            chairman = self._user(db, "chairman")
-            result = auth_routes.logout_all_sessions(current_user=chairman, db=db)
+            admin = self._user(db, "admin")
+            result = auth_routes.logout_all_sessions(current_user=admin, db=db)
             self.assertEqual(result.ended_sessions, 3)
 
         with self.Session() as db:
-            for token in (employee_token, chairman_token):
+            for token in (employee_token, admin_token):
                 with self.assertRaises(HTTPException) as raised:
                     auth_routes.get_current_user(authorization=f"Bearer {token}", db=db)
                 self.assertEqual(raised.exception.status_code, 401)
@@ -91,7 +88,7 @@ class LogoutAllSessionsTests(unittest.TestCase):
     def test_logout_all_lets_everyone_log_in_again(self):
         old_token = self._login("employee")
         with self.Session() as db:
-            auth_routes.logout_all_sessions(current_user=self._user(db, "chairman"), db=db)
+            auth_routes.logout_all_sessions(current_user=self._user(db, "admin"), db=db)
 
         new_token = self._login("employee")
         self.assertNotEqual(new_token, old_token)
@@ -115,14 +112,14 @@ class LogoutAllSessionsTests(unittest.TestCase):
             self.assertEqual(raised.exception.status_code, 401)
             self.assertEqual(raised.exception.detail, auth_routes.SESSION_ENDED_DETAIL)
 
-    def test_only_chairman_and_admin_may_end_all_sessions(self):
+    def test_only_admin_may_end_all_sessions(self):
         with self.Session() as db:
-            for login in ("chairman", "admin"):
-                self.assertIsNotNone(auth_routes.require_session_manager(current_user=self._user(db, login)))
+            self.assertIsNotNone(auth_routes.require_session_manager(current_user=self._user(db, "admin")))
 
             with self.assertRaises(HTTPException) as raised:
                 auth_routes.require_session_manager(current_user=self._user(db, "employee"))
             self.assertEqual(raised.exception.status_code, 403)
+            self.assertEqual(raised.exception.detail, "Завершать сеансы может только админ")
 
 
 if __name__ == "__main__":

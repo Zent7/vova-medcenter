@@ -3,8 +3,9 @@
 Миграция 20261204_0033 переводит учетки ролей doctor, operator и самой старой registrar в роль
 employee и удаляет прежние роли; админ и председатель не меняются. Сеансы при этом не
 завершаются: открытая вкладка продолжает работать, а сервер уже дает ей права обеих ролей.
-Seed на новой базе заводит только председателя, сотрудника и админа. Откат возвращает роли
-врача и оператора и делает всех сотрудников операторами: кто был врачом, после слияния не хранится.
+Seed на новой базе заводит только сотрудника и админа: роль председателя убрала миграция
+20261205_0035. Откат возвращает роли врача и оператора и делает всех сотрудников операторами:
+кто был врачом, после слияния не хранится.
 """
 
 from __future__ import annotations
@@ -167,7 +168,8 @@ class EmployeeRoleMigrationTests(unittest.TestCase):
 
 
 class SeedRolesTests(unittest.TestCase):
-    def test_seed_creates_only_chairman_employee_and_admin(self):
+    # Роль «Председатель» и встроенную учетку chairman seed больше не заводит (миграция 20261205_0035).
+    def test_seed_creates_only_employee_and_admin(self):
         engine = create_engine("sqlite:///:memory:")
         Base.metadata.create_all(engine)
         try:
@@ -179,9 +181,9 @@ class SeedRolesTests(unittest.TestCase):
 
             with Session(engine) as db:
                 roles = {role.code: role.name for role in db.execute(select(Role)).scalars()}
-                self.assertEqual(roles, {"chairman": "Председатель", "employee": "Сотрудник", "admin": "Админ"})
+                self.assertEqual(roles, {"employee": "Сотрудник", "admin": "Админ"})
                 accounts = dict(db.execute(select(User.login, Role.code).join(Role, User.role_id == Role.id)).all())
-                self.assertEqual(accounts, {"admin": "admin", "chairman": "chairman"})
+                self.assertEqual(accounts, {"admin": "admin"})
         finally:
             engine.dispose()
 

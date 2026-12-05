@@ -623,6 +623,12 @@ body[data-page="blanks"] .blanks-page__actions {
   justify-self: start;
 }
 
+.blank-pack-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .blank-split-form .visit-form__actions {
   flex-wrap: wrap;
   gap: 8px;

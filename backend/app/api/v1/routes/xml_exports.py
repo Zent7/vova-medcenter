@@ -22,7 +22,7 @@ from app.services.xml_exports import (
     list_xml_export_days,
 )
 
-XML_EXPORT_ROLE_CODES = ("admin", "chairman")
+XML_EXPORT_ROLE_CODES = ("admin",)
 
 
 def require_xml_export_access(current_user: User = Depends(get_current_user)) -> User:
@@ -30,12 +30,12 @@ def require_xml_export_access(current_user: User = Depends(get_current_user)) ->
     if role_code not in XML_EXPORT_ROLE_CODES:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="XML-выгрузки доступны только председателю или админу",
+            detail="XML-выгрузки доступны только админу",
         )
     return current_user
 
 
-# Раздел «XML» открывают председатель и админ; сотруднику он не нужен. Проверка
+# Раздел «XML» открывает админ; сотруднику он не нужен. Проверка
 # висит на всём роутере, чтобы новый маршрут выгрузок не остался открытым.
 router = APIRouter(dependencies=[Depends(require_xml_export_access)])
 

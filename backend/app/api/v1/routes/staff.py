@@ -27,8 +27,9 @@ from app.services.work_schedule import AUDIT_ENTITY, audit_schedule_change, rate
 
 router = APIRouter()
 
-# Врач и оператор — одна роль «Сотрудник» (employee); председатель встроенный, его не назначают.
-STAFF_ROLE_CODES = ("chairman", "employee", "admin")
+# Учетные записи бывают двух ролей: «Сотрудник» (врач и оператор в одной роли) и «Админ».
+# Встроенную учетку председателя убрала миграция 20261205_0035.
+STAFF_ROLE_CODES = ("employee", "admin")
 ASSIGNABLE_ROLE_CODES = ("employee", "admin")
 
 
@@ -327,8 +328,8 @@ def delete_staff_user(
     ).unique().scalar_one_or_none()
     if user is None or user.role.code not in STAFF_ROLE_CODES:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сотрудник не найден")
-    if user.id == current_user.id or user.role.code == "chairman":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Нельзя удалить председателя или свою учетную запись")
+    if user.id == current_user.id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Нельзя удалить свою учетную запись")
 
     # Учетка с графиками или ставкой уйдет вместе с ними: запоминаем, что пропадает, и пишем в журнал
     # только если удаление прошло. При отключении (записи в программе) графики остаются на месте.

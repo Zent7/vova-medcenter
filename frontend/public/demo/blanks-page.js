@@ -1005,8 +1005,12 @@
     return "";
   }
 
+  // Номер следующей пачки присылает сервер: номера удалённых пачек новым не достаются,
+  // поэтому после удаления «Пачки 2» новая пачка — «Пачка 3».
   function getNextPartNo(batch) {
-    return (batch.parts || []).reduce((max, part) => Math.max(max, Number(part.part_no) || 0), 0) + 1;
+    const afterParts = (batch.parts || []).reduce((max, part) => Math.max(max, Number(part.part_no) || 0), 0) + 1;
+    const fromServer = Number(batch.next_part_no);
+    return Number.isInteger(fromServer) && fromServer > afterParts ? fromServer : afterParts;
   }
 
   function openBatchSplitForm(batchId = null) {
@@ -1434,14 +1438,17 @@
       return '<article class="card"><h3>Пачки бланков</h3><p class="muted">В этом медцентре пачек пока нет. Нажмите «Разбить на пачки», выберите партию и номера пачек.</p></article>';
     }
     return `<article class="card"><h3>Пачки бланков</h3>
-      <p class="muted">При печати выберите свою пачку в списке «Пачка оператора». Присвойте пачке название, например фамилию оператора, и её будет легко найти в этом списке. Здесь показаны все пачки текущего медцентра, включая закончившиеся. Свободные номера, не вошедшие в пачки, собраны в карточке «Без пачки»: при печати их берут пунктом «Без пачки» в том же списке.</p>
+      <p class="muted">При печати выберите свою пачку в списке «Пачка оператора». Присвойте пачке название, например фамилию оператора, и её будет легко найти в этом списке. Здесь показаны все пачки текущего медцентра, включая закончившиеся. Свободные номера, не вошедшие в пачки, собраны в карточке «Без пачки»: при печати их берут пунктом «Без пачки» в том же списке. Ненужную пачку можно удалить: её свободные номера вернутся в «Без пачки».</p>
       <div class="blank-packs-list">${batches.flatMap((batch) => [...batch.parts.map((part) => `<section class="blank-pack-card">
           <strong>${esc(packTitle(part))} · ${esc(getFormTypeName(batch))}</strong>
           <span>${esc(formatBlankRange(batch, part.number_from, part.number_to))}</span>
           <span class="muted">Партия ${Number(batch.id)} · ${batch.series ? `серия ${esc(batch.series)}` : "без серии"}</span>
           <span>Свободно: <strong>${Number(part.free_count || 0)}</strong> · Выдано: ${Number(part.issued_count || 0)}</span>
           ${batch.comment ? `<span class="muted">${esc(batch.comment)}</span>` : ""}
-          <button type="button" class="ghost-button blank-pack-card__name" data-blank-pack-name="${Number(part.id)}" data-blank-pack-batch="${Number(batch.id)}">${part.name ? "Изменить название" : "Присвоить название"}</button>
+          <div class="blank-pack-card__actions">
+            <button type="button" class="ghost-button blank-pack-card__name" data-blank-pack-name="${Number(part.id)}" data-blank-pack-batch="${Number(batch.id)}">${part.name ? "Изменить название" : "Присвоить название"}</button>
+            <button type="button" class="ghost-button danger-button" data-blank-pack-delete="${Number(part.id)}" data-blank-pack-batch="${Number(batch.id)}">Удалить пачку</button>
+          </div>
         </section>`), renderUnassignedPackCard(batch)]).join("")}</div></article>`;
   }
 
@@ -1503,6 +1510,61 @@
     });
     input.focus();
     input.select?.();
+  }
+
+  // Удаление пачки: её свободные номера возвращаются в «Без пачки». Выданные номера,
+  // история выдачи и документы не меняются, номер удалённой пачки новой не достаётся.
+  function openPackDeleteForm(batchId, partId) {
+    const batch = (window.data?.blanksBatches || []).find((item) => Number(item.id) === Number(batchId));
+    const part = (batch?.parts || []).find((item) => Number(item.id) === Number(partId));
+    if (!batch || !part) {
+      window.showToast?.("Пачка не найдена. Нажмите «Обновить».");
+      return;
+    }
+    const title = packTitle(part);
+    const free = Number(part.free_count || 0);
+    window.openActionModal("Удалить пачку", `
+      <form id="blankPackDeleteForm" class="blank-split-form">
+        <p><strong>${esc(title)}</strong> · ${esc(getFormTypeName(batch))} · ${esc(formatBlankRange(batch, part.number_from, part.number_to))}</p>
+        <p>Свободно: <strong>${free}</strong> · Выдано: ${Number(part.issued_count || 0)}</p>
+        <p>${free
+          ? `Свободные номера пачки (${free}) вернутся в «Без пачки»: при печати их возьмут пунктом «Без пачки», из них можно сделать новую пачку.`
+          : "Свободных номеров в пачке нет: она просто исчезнет со вкладки «Пачки»."}</p>
+        <p class="muted">Выданные и испорченные номера, история выдачи и документы не изменятся. Кто печатал из этой пачки, выберет пачку заново.</p>
+        <div data-pack-delete-error class="form-error" role="alert" hidden></div>
+        <div class="visit-form__actions">
+          <button type="button" class="ghost-button" data-pack-delete-cancel>Отмена</button>
+          <button type="submit" class="ghost-button danger-button">Удалить пачку</button>
+        </div>
+      </form>`, "modal--blank-split");
+    const form = document.getElementById("blankPackDeleteForm");
+    if (!form) return;
+    const errorBox = form.querySelector("[data-pack-delete-error]");
+    let deleting = false;
+    form.querySelector("[data-pack-delete-cancel]").addEventListener("click", () => window.closeActionModal());
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (deleting) return;
+      deleting = true;
+      errorBox.hidden = true;
+      const controls = [...form.querySelectorAll("button")];
+      controls.forEach((control) => { control.disabled = true; });
+      try {
+        const deleted = await window.apiRequest(`/blanks/batches/${Number(batch.id)}/parts/${Number(part.id)}`, { method: "DELETE" });
+        if (document.getElementById("blankPackDeleteForm") === form) window.closeActionModal();
+        const returned = Number(deleted?.free_count ?? free);
+        window.showToast?.(returned
+          ? `${title} удалена: свободные номера (${returned}) вернулись в «Без пачки»`
+          : `${title} удалена`);
+        await loadBlanksData({ force: true });
+      } catch (error) {
+        errorBox.textContent = humanizeBlanksError(error, "Не удалось удалить пачку");
+        errorBox.hidden = false;
+      } finally {
+        deleting = false;
+        controls.forEach((control) => { control.disabled = false; });
+      }
+    });
   }
 
   function renderActiveTab() {
@@ -1743,6 +1805,12 @@
     document.querySelectorAll("[data-blank-pack-name]").forEach((button) => {
       button.addEventListener("click", () =>
         openPackNameForm(Number(button.dataset.blankPackBatch), Number(button.dataset.blankPackName)),
+      );
+    });
+
+    document.querySelectorAll("[data-blank-pack-delete]").forEach((button) => {
+      button.addEventListener("click", () =>
+        openPackDeleteForm(Number(button.dataset.blankPackBatch), Number(button.dataset.blankPackDelete)),
       );
     });
 

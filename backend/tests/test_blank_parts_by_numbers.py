@@ -129,6 +129,18 @@ class BlankPartsByNumbersTests(unittest.TestCase):
         self.assertIsNone(self._next(outside_parts=True))
         self.assertEqual(self._unassigned(), [])
 
+    def test_numbers_issued_from_a_pack_do_not_hide_lower_numbers_without_a_pack(self):
+        # Выдача 6 из пачки 6–8 прятала от «Без пачки» свободные 1 и 5: сравнение
+        # с пачкой у номера без пачки давало в SQL NULL, и номер отбрасывался.
+        _first, second = self._split((2, 4), (6, 8))
+        self._form(6).status = BLANK_STATUS_ISSUED
+        self.db.commit()
+
+        self.assertEqual(self._next(outside_parts=True), 1)
+        self.assertEqual(self._next(batch_part_id=second.id), 7)
+        self.assertEqual(self._next_endpoint(outside_parts=True).number_value, 1)
+        self.assertEqual(self._next(), 1)
+
     def test_a_number_typed_by_hand_without_a_pack_must_lie_outside_every_pack(self):
         self._split((2, 4), (6, 8))
         kwargs = dict(blank_type=DRIVER, center_id=self.center.id, series="АБ", outside_parts=True)

@@ -119,7 +119,8 @@ class BlankForm(TimestampMixin, Base):
     cancelled_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     cancelled_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    # Пачка партии, которую оператор взял себе; NULL — партия не разбита на пачки.
+    # Пачка партии, которую оператор взял себе; NULL — номер не входит ни в одну пачку.
+    # Номер удалённой пачки сохраняет ссылку на неё, но считается номером «Без пачки».
     batch_part_id: Mapped[int | None] = mapped_column(
         ForeignKey("blank_batch_parts.id"), nullable=True, index=True
     )
@@ -145,5 +146,9 @@ class BlankBatchPart(TimestampMixin, Base):
     # Название, присвоенное пачке: чья она или где лежит («Иванова», «Кабинет 2»).
     # По нему оператор находит свою пачку при печати. NULL — названия нет, пачка «Пачка N».
     name: Mapped[str | None] = mapped_column(String(BLANK_BATCH_PART_NAME_MAX_LENGTH), nullable=True)
+    # Пачку удалили: её номера стали номерами «Без пачки». Номера по-прежнему ссылаются на
+    # удалённую пачку, чтобы автоподбор шёл по её собственному порядку (см. _skip_used_numbers),
+    # а номер удалённой пачки не достаётся новой: пачки партии нумеруются дальше.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (UniqueConstraint("batch_id", "part_no", name="uq_blank_batch_parts_batch_no"),)

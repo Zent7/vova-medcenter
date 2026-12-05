@@ -29,7 +29,7 @@ from app.schemas.user_admin import StaffCentersUpdate, StaffUserCreate  # noqa: 
 
 
 class StaffCenterScopeTests(unittest.TestCase):
-    ROLE_CODES = ("chairman", "admin", "employee")
+    ROLE_CODES = ("admin", "employee")
 
     def setUp(self):
         self.engine = create_engine("sqlite:///:memory:")
@@ -63,13 +63,6 @@ class StaffCenterScopeTests(unittest.TestCase):
                         login="employee",
                         password_hash=hash_password("employee123"),
                         full_name="Сотрудник второго центра",
-                    ),
-                    User(
-                        role_id=roles["chairman"].id,
-                        center_id=first.id,
-                        login="chairman",
-                        password_hash=hash_password("chairman123"),
-                        full_name="Председатель",
                     ),
                 ]
             )
@@ -129,12 +122,6 @@ class StaffCenterScopeTests(unittest.TestCase):
 
         self.assertEqual(response.center_id, self.second_id)
         self.assertEqual(response.center_name, "Второй центр")
-        self.assertFalse(response.all_centers)
-
-    def test_chairman_is_pinned_like_any_other_employee(self):
-        response = auth_routes.login(LoginRequest(login="chairman", password="chairman123"))
-
-        self.assertEqual(response.center_id, self.first_id)
         self.assertFalse(response.all_centers)
 
     def test_admin_login_sees_all_centers_even_with_a_stored_center(self):
@@ -294,12 +281,6 @@ class StaffCenterScopeTests(unittest.TestCase):
 
             employee = db.execute(select(User).where(User.login == "employee")).scalar_one()
             self.assertEqual(employee.center_id, self.second_id)
-
-    def test_chairman_can_be_given_several_centers_like_anyone(self):
-        with self.Session() as db:
-            updated = self._update(db, "chairman", [self.first_id, self.second_id])
-
-            self.assertEqual(self._center_names(updated), ["Первый центр", "Второй центр"])
 
     def test_deleting_an_employee_drops_the_extra_center_links(self):
         with self.Session() as db:

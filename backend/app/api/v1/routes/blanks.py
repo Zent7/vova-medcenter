@@ -8,6 +8,7 @@ from app.models.center import Center
 from app.models.user import User
 from app.schemas.blank_form import (
     BlankBatchCreate,
+    BlankBatchPartDeleteResult,
     BlankBatchPartNameUpdate,
     BlankBatchPartRead,
     BlankBatchPartSplitRequest,
@@ -29,6 +30,7 @@ from app.schemas.blank_form import (
 from app.services.blank_forms import (
     BlankClearRange,
     BlankNotFreeError,
+    BlankPartGoneError,
     BlankPartNameInvalidError,
     BlankPartNotFoundError,
     BlankPartsExistError,
@@ -40,6 +42,7 @@ from app.services.blank_forms import (
     clear_free_center_blanks,
     create_auto_number_form,
     create_batch,
+    delete_batch_part,
     enrich_form_for_read,
     get_batch_part,
     get_form_by_printed_number,
@@ -53,6 +56,7 @@ from app.services.blank_forms import (
     list_forms_page,
     list_unassigned_free_ranges,
     manual_pick_form,
+    next_part_numbers,
     preview_center_blanks_clear,
     release_form,
     rename_batch_part,
@@ -115,6 +119,7 @@ def get_batches(
     items = list_batches(db, blank_type=blank_type, center_id=center_id)
     batch_ids = [batch.id for batch, _ in items]
     parts_by_batch = list_batch_parts_with_counts(db, batch_ids)
+    next_part_no_by_batch = next_part_numbers(db, batch_ids)
     unassigned_by_batch = list_unassigned_free_ranges(db, batch_ids)
     result: list[BlankBatchRead] = []
     for batch, counts in items:
@@ -125,6 +130,7 @@ def get_batches(
         payload.cancelled_count = counts.get("cancelled", 0)
         payload.is_paper_certificate = is_paper_certificate_series(batch.series, batch.comment)
         payload.parts = [BlankBatchPartRead(**part) for part in parts_by_batch.get(batch.id, [])]
+        payload.next_part_no = next_part_no_by_batch.get(batch.id, 1)
         payload.unassigned_ranges = [
             BlankUnassignedRangeRead(**item) for item in unassigned_by_batch.get(batch.id, [])
         ]
@@ -237,6 +243,35 @@ def rename_batch_part_endpoint(
     return next(BlankBatchPartRead(**item) for item in parts if item["id"] == part_id)
 
 
+@router.delete("/batches/{batch_id}/parts/{part_id}", response_model=BlankBatchPartDeleteResult)
+def delete_batch_part_endpoint(
+    batch_id: int,
+    part_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> BlankBatchPartDeleteResult:
+    """Удаляет пачку: её номера возвращаются в «Без пачки», выданные и история не меняются.
+
+    Удалить пачку может тот, кто её создаёт: сотрудник своего медцентра и админ.
+    """
+
+    try:
+        part, batch = get_batch_part(db, part_id)
+    except BlankPartNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    if part.batch_id != batch_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пачка не найдена. Обновите страницу")
+    _check_center_access(current_user, batch.center_id)
+    try:
+        result = delete_batch_part(db, part_id=part_id, user_id=current_user.id)
+    except BlankPartNotFoundError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    db.commit()
+    return BlankBatchPartDeleteResult(**result)
+
+
 @router.get("/forms", response_model=list[BlankFormRead])
 def get_forms(
     blank_type: str | None = Query(default=None),
@@ -334,15 +369,18 @@ def get_next_form(
         db.refresh(form)
         return BlankFormRead.model_validate(enrich_form_for_read(db, form))
 
-    form = get_next_free_form(
-        db,
-        blank_type=blank_type,
-        center_id=center_id,
-        series=series,
-        strict_only=strict_only,
-        batch_part_id=batch_part_id,
-        outside_parts=outside_parts,
-    )
+    try:
+        form = get_next_free_form(
+            db,
+            blank_type=blank_type,
+            center_id=center_id,
+            series=series,
+            strict_only=strict_only,
+            batch_part_id=batch_part_id,
+            outside_parts=outside_parts,
+        )
+    except BlankPartGoneError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     if form is None:
         if outside_parts:
             detail = "Свободных номеров без пачки не осталось. Выберите свою пачку"
@@ -382,6 +420,8 @@ def get_exact_form(
         )
     except BlankRangeInvalidError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except BlankPartGoneError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     if form is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

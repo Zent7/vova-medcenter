@@ -359,10 +359,11 @@ TEMPLATE_PHRASES = [
 ]
 
 
-# Врач и оператор работают под одной ролью «Сотрудник» с правами обеих: прежние роли
-# doctor и operator (и еще более старую registrar) слила миграция 20261204_0033.
+# Учетные записи бывают двух ролей: «Сотрудник» и «Админ». Врач и оператор работают под
+# ролью «Сотрудник» с правами обеих: прежние роли doctor и operator (и еще более старую
+# registrar) слила миграция 20261204_0033. Встроенную учетку «Председатель» (chairman)
+# убрала миграция 20261205_0035: председатель комиссии — врач в осмотре, а не учетная запись.
 STAFF_ROLES = [
-    ("chairman", "Председатель", "Управляет доступом и создает учетные записи сотрудников"),
     (
         "employee",
         "Сотрудник",
@@ -395,24 +396,6 @@ def _ensure_user_roles_and_staff(db: Session, default_center_id: int | None = No
             role.name = name
             role.description = description
         role_by_code[code] = role
-
-    chairman = db.execute(select(User).where(User.login == "chairman")).scalar_one_or_none()
-    if chairman is None:
-        db.add(
-            User(
-                center_id=default_center_id,
-                role_id=role_by_code["chairman"].id,
-                login="chairman",
-                password_hash=hash_password("chairman123"),
-                full_name="Председатель комиссии",
-                email="chairman@example.com",
-                is_active=True,
-            )
-        )
-    else:
-        chairman.role_id = role_by_code["chairman"].id
-        chairman.center_id = chairman.center_id or default_center_id
-        chairman.is_active = True
 
     admin = db.execute(select(User).where(User.login == "admin")).scalar_one_or_none()
     if admin is None:
@@ -454,7 +437,7 @@ def seed_reference_data(db: Session) -> None:
 
     centers = _ensure_workspace_centers(db)
 
-    # Остальные роли (председатель, сотрудник) заводит _ensure_user_roles_and_staff ниже.
+    # Роль «Сотрудник» заводит _ensure_user_roles_and_staff ниже.
     admin_role = Role(code="admin", name="Администратор", description="Полный доступ")
     db.add(admin_role)
     db.flush()

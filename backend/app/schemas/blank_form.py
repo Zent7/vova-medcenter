@@ -71,6 +71,12 @@ class BlankBatchPartRead(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class BlankBatchPartDeleteResult(BlankBatchPartRead):
+    """Удалённая пачка: сколько её свободных номеров вернулось в «Без пачки»."""
+
+    batch_id: int
+
+
 class BlankUnassignedRangeRead(BaseModel):
     """Подряд идущие свободные номера партии, не вошедшие ни в одну пачку."""
 
@@ -94,6 +100,9 @@ class BlankBatchRead(BlankBatchBase):
 
     # Пачки партии; пустой список, если партию не разбивали.
     parts: list[BlankBatchPartRead] = []
+    # Номер, который получит следующая пачка партии. Номера удалённых пачек
+    # новым не достаются, поэтому он может быть больше последней пачки в parts.
+    next_part_no: int = 1
 
     # Свободные номера без пачки: у разбитой партии — не вошедшие в пачки,
     # у неразбитой — все свободные. Из них можно сделать новые пачки.

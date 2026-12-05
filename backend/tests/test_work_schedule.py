@@ -590,10 +590,11 @@ class StatsTests(WorkScheduleTests):
 
 
 class AccessTests(WorkScheduleTests):
-    def test_table_lists_the_center_staff_in_role_order(self):
+    def test_table_lists_the_center_employees_by_name(self):
+        # Учетных ролей две — «Сотрудник» и «Админ»; учетка прежней роли «Председатель» в таблицу не попадает.
         with self.Session() as db:
             grid = self._grid(db, "admin", "center-a")
-            self.assertEqual([row.full_name for row in grid.rows], ["Анна", "Борис", "Ольга", "Председатель"])
+            self.assertEqual([row.full_name for row in grid.rows], ["Анна", "Борис", "Ольга"])
             self.assertTrue(grid.can_edit)
             self.assertEqual((grid.center.name, grid.center.color), ("Мед-Авто", service.CENTER_PALETTE[0]))
             self.assertEqual([row.full_name for row in self._grid(db, "admin", "center-b").rows], ["Виктор"])
@@ -646,7 +647,8 @@ class AccessTests(WorkScheduleTests):
             center_a = self._center(db, "center-a")
             routed = routes.read_stats(year=2026, month=11, center_id=center_a.id, viewer=self._user(db, "admin"), db=db)
             rows = {row.full_name: row for row in routed.rows}
-            self.assertTrue({"Анна", "Ольга", "Борис", "Председатель"} <= set(rows))
+            self.assertTrue({"Анна", "Ольга", "Борис"} <= set(rows))
+            self.assertNotIn("Председатель", rows)
             self.assertEqual(rows["Анна"].hourly_rate, 300.0)
             self.assertIsNone(rows["Борис"].hourly_rate)
 

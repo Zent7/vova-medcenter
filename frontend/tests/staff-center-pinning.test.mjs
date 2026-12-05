@@ -104,8 +104,6 @@ function loginWith(response, { centerFilter = CENTERS[0] } = {}) {
     "apiRequest",
     "persistDemoState",
     "switchWorkspaceCenter",
-    "OFFLINE_CHAIRMAN_SESSION",
-    "isBackendUnreachableError",
     [...SCOPE_FUNCTIONS, "loginDemoStaff"].map(extractFunction).join("\n") + "\nreturn loginDemoStaff;",
   )(
     appState,
@@ -116,8 +114,6 @@ function loginWith(response, { centerFilter = CENTERS[0] } = {}) {
       switched.push({ name, options });
       appState.centerFilter = name;
     },
-    {},
-    () => false,
   );
   return { appState, switched, login: () => run("login", "password") };
 }

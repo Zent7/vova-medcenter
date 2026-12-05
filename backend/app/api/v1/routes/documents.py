@@ -54,7 +54,7 @@ router = APIRouter()
 # Ссылки печати открываются по одноразовому токену из самой ссылки, входа не требуют.
 public_router = APIRouter()
 
-_TEMPLATE_FILE_ACCESS_ROLES = {"admin", "chairman"}
+_TEMPLATE_FILE_ACCESS_ROLES = {"admin"}
 
 _DOCUMENT_MEDIA_TYPES = {
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -124,7 +124,7 @@ def require_template_file_access(current_user: User = Depends(get_current_user))
     if _role_code(current_user) not in _TEMPLATE_FILE_ACCESS_ROLES:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Доступ к файлам шаблонов разрешен только администратору или председателю.",
+            detail="Доступ к файлам шаблонов разрешен только администратору.",
         )
     return current_user
 

@@ -449,9 +449,9 @@ const navItems = [
   { id: "status", label: "Статус", toast: "Открыт раздел: Статус" },
 ];
 
-// Учетные записи сотрудников и отчеты — только у админа. Председатель заходит в программу
-// постоянно, но этих разделов не видит; сервер закрывает те же маршруты по роли, так что
-// скрытого пункта меню для защиты недостаточно и не нужно.
+// Учетные записи бывают двух ролей: «Сотрудник» (employee) и «Админ» (admin).
+// Учетные записи сотрудников и отчеты — только у админа; сервер закрывает те же маршруты
+// по роли, так что скрытого пункта меню для защиты недостаточно и не нужно.
 function canManageEmployeeWorkspace() {
   return appState.auth.roleCode === "admin";
 }
@@ -474,18 +474,18 @@ function canAccessCashWorkspace() {
   return ["admin", "employee"].includes(appState.auth.roleCode);
 }
 
-// «Шаблоны» и «XML» — служебные разделы: сотрудник их не открывает. Файлы шаблонов
-// и XML-выгрузки сервер закрывает по той же паре ролей.
+// «Шаблоны» и «XML» — служебные разделы админа: сотрудник их не открывает. Файлы шаблонов
+// и XML-выгрузки сервер закрывает так же.
 const SERVICE_WORKSPACE_PAGES = ["templates", "xml"];
 
 function canAccessServiceWorkspace() {
-  return ["admin", "chairman"].includes(appState.auth.roleCode);
+  return appState.auth.roleCode === "admin";
 }
 
 // «Бланки» открыты сотруднику. Очистка раздела только у админа (canClearBlanks в blanks-page.js),
 // сервер проверяет то же, см. require_blank_clear_access.
 function canAccessBlanksWorkspace() {
-  return ["admin", "chairman", "employee"].includes(appState.auth.roleCode);
+  return ["admin", "employee"].includes(appState.auth.roleCode);
 }
 
 // Удаление всех клиентов необратимо, поэтому кнопка есть только у админа;
@@ -3387,49 +3387,15 @@ async function resolveCenterIdForVisit(visit, client) {
   throw new Error(`Не удалось определить центр для обращения: ${candidateNames.join(", ") || "центр не указан"}`);
 }
 
-// Раньше председатель входил по зашитому в код токену, минуя сервер. Теперь токен
-// выдает только сервер: в нем есть метка сеанса, без которой «Выйти у всех» не
-// смогло бы обесценить чужие сеансы. Локальный вход остается лишь на случай, когда
-// backend вообще не отвечает.
-const OFFLINE_CHAIRMAN_SESSION = {
-  accessToken: "demo-offline-chairman",
-  userName: "Председатель комиссии",
-  roleCode: "chairman",
-  roleName: "Председатель",
-};
-
-function isBackendUnreachableError(error) {
-  const message = error?.message || String(error || "");
-  return (
-    message.includes("Failed to fetch") ||
-    message.includes("NetworkError") ||
-    message.includes("Backend недоступен") ||
-    message.includes("Сервер не ответил")
-  );
-}
-
+// Токен выдает только сервер: в нем есть метка сеанса, без которой «Выйти у всех» не
+// смогло бы обесценить чужие сеансы. Входа в обход сервера нет: прежний вход председателя
+// без сервера убран вместе с его учетной записью.
 async function loginDemoStaff(login, password) {
-  const isOfflineChairman =
-    String(login).trim() === "chairman" && String(password).trim() === "chairman123";
-
-  let response;
-  try {
-    response = await apiRequest("/auth/login", {
-      method: "POST",
-      body: { login, password },
-      headers: {},
-    });
-  } catch (error) {
-    if (!isOfflineChairman || !isBackendUnreachableError(error)) throw error;
-    appState.auth = { ...OFFLINE_CHAIRMAN_SESSION };
-    persistDemoState();
-    return {
-      access_token: appState.auth.accessToken,
-      user_name: appState.auth.userName,
-      role_code: appState.auth.roleCode,
-      role_name: appState.auth.roleName,
-    };
-  }
+  const response = await apiRequest("/auth/login", {
+    method: "POST",
+    body: { login, password },
+    headers: {},
+  });
 
   const centerBeforeLogin = getWorkspaceCenterName();
   appState.auth = {
@@ -7861,7 +7827,7 @@ function showStaffEmailEditError(form, message) {
 
 function renderEmployeePage() {
   const canManageStaff = canManageEmployeeWorkspace();
-  const canEndAllSessions = ["chairman", "admin"].includes(appState.auth.roleCode);
+  const canEndAllSessions = appState.auth.roleCode === "admin";
   const userName = appState.auth.userName || "Не авторизован";
   const roleName = appState.auth.roleName || "Нет роли";
 
@@ -7996,7 +7962,7 @@ function renderEmployeePage() {
                                   <button class="ghost-button" type="button" data-edit-staff-schedule="${escapeHtml(user.id)}">График</button>
                                   ${user.role?.code === "admin" ? `<button class="ghost-button" type="button" data-edit-staff-email="${escapeHtml(user.id)}" title="Почта, на которую приходят уведомления">Почта</button>` : ""}
                                   ${user.all_centers ? "" : `<button class="ghost-button" type="button" data-edit-staff-centers="${escapeHtml(user.id)}">Центры</button>`}
-                                  ${user.is_active && user.role?.code !== "chairman" && Number(user.id) !== Number(appState.auth.userId) ? `<button class="ghost-button" type="button" data-delete-staff-user="${escapeHtml(user.id)}" data-delete-staff-name="${escapeHtml(user.full_name || user.login || "сотрудник")}">Удалить</button>` : ""}
+                                  ${user.is_active && Number(user.id) !== Number(appState.auth.userId) ? `<button class="ghost-button" type="button" data-delete-staff-user="${escapeHtml(user.id)}" data-delete-staff-name="${escapeHtml(user.full_name || user.login || "сотрудник")}">Удалить</button>` : ""}
                                 </div>
                               </div>
                               <div class="table-row__meta">${escapeHtml(user.login)} · ${escapeHtml(user.role?.name || "Без роли")} · ${escapeHtml(formatStaffCenterLabel(user))}</div>
@@ -8996,7 +8962,7 @@ function renderTemplatesPage() {
   const documentTemplates = (Array.isArray(data.documentTemplates) ? data.documentTemplates : []).filter(
     (template) => template.listed_on_templates_page !== false,
   );
-  const canManageTemplates = ["admin", "chairman"].includes(appState.auth.roleCode);
+  const canManageTemplates = appState.auth.roleCode === "admin";
   const templateCenterName = getWorkspaceCenterName();
   const templateCenterNote = getPinnedCenterName()
     ? "У каждого медцентра свои файлы шаблонов: загруженный здесь файл печатается только в этом центре."
@@ -11709,6 +11675,22 @@ async function loadDriverFlowBatchParts(flowState) {
   }
 }
 
+// Пачку удалили в разделе «Бланки», пока было открыто окно печати: сервер отвечает 409.
+function isDeletedBlankPartError(error) {
+  return Number(error?.status) === 409 && String(error?.message || "").includes("пачки больше нет");
+}
+
+// Удалённой пачки в списке больше нет: перечитываем пачки серии и говорим оператору, что выбрать.
+async function reloadDriverFlowBatchPartsAfterDelete(flowState) {
+  await loadDriverFlowBatchParts(flowState);
+  if (flowState.batchPartsError) return flowState.batchPartsError;
+  if (!flowState.batchParts.length) {
+    return "Выбранную пачку удалили в разделе «Бланки». Других пачек у этой серии нет: подберите номер ещё раз.";
+  }
+  const canTakeOutside = flowState.batchParts.some((part) => part.id === BLANK_PART_OUTSIDE);
+  return `Выбранную пачку удалили в разделе «Бланки». Выберите свою пачку${canTakeOutside ? " или «Без пачки»" : ""} заново.`;
+}
+
 // Номер пачки и присвоенное ей название («Пачка 2 «Иванова»»): по названию оператор находит свою.
 function formatBlankBatchPartTitle(part) {
   const name = String(part?.name || "").trim();
@@ -11952,7 +11934,9 @@ async function openDriverPrintFlow(options = {}) {
       applyDriverFlowBatchPart(query, flowState);
       flowState.currentBlank = normalizeDriverPrintBlank(await apiRequest(`/blanks/forms/next?${query.toString()}`));
     } catch (error) {
-      flowState.error = humanizeApiError(error, "Не удалось подобрать свободный бланк");
+      flowState.error = isDeletedBlankPartError(error)
+        ? await reloadDriverFlowBatchPartsAfterDelete(flowState)
+        : humanizeApiError(error, "Не удалось подобрать свободный бланк");
     }
   }
 
@@ -12366,9 +12350,11 @@ async function openDriverPrintFlow(options = {}) {
         flowState.currentBlank = null;
         const requestedSeriesLabel = normalizeBlankSeries(lookupSeries || flowState.selectedSeries) || "выбранной серии";
         const message = humanizeApiError(error, "Не удалось подобрать свободный бланк");
-        flowState.error = message.includes("Свободные бланки") && message.includes("не найдены")
-          ? `В «${flowState.centerName}» нет свободных бланков серии ${requestedSeriesLabel}. Добавьте диапазон в разделе «Бланки» этого медцентра.`
-          : message;
+        flowState.error = isDeletedBlankPartError(error)
+          ? await reloadDriverFlowBatchPartsAfterDelete(flowState)
+          : message.includes("Свободные бланки") && message.includes("не найдены")
+            ? `В «${flowState.centerName}» нет свободных бланков серии ${requestedSeriesLabel}. Добавьте диапазон в разделе «Бланки» этого медцентра.`
+            : message;
       } finally {
         flowState.loading = false;
         renderFlow();
@@ -12415,7 +12401,9 @@ async function openDriverPrintFlow(options = {}) {
         showToast(`Выбран бланк ${nextParts.fullNumber || nextParts.number}, номер записан в историю`);
       } catch (error) {
         flowState.currentBlank = null;
-        flowState.error = humanizeApiError(error, "Бланк с таким номером не найден в заведённых партиях");
+        flowState.error = isDeletedBlankPartError(error)
+          ? await reloadDriverFlowBatchPartsAfterDelete(flowState)
+          : humanizeApiError(error, "Бланк с таким номером не найден в заведённых партиях");
       } finally {
         flowState.loading = false;
         renderFlow();
@@ -12510,7 +12498,10 @@ async function openDriverPrintFlow(options = {}) {
           showToast(flowState.error);
         }
       } catch (error) {
-        flowState.error = humanizeApiError(error, "Не удалось заменить бракованный бланк");
+        // 409 об удалённой пачке приходит на подборе следующего номера: бланк уже списан.
+        flowState.error = isDeletedBlankPartError(error)
+          ? `Бланк ${currentBlank.full_number || ""} списан. ${await reloadDriverFlowBatchPartsAfterDelete(flowState)}`
+          : humanizeApiError(error, "Не удалось заменить бракованный бланк");
       } finally {
         flowState.loading = false;
         renderFlow();
@@ -15000,6 +14991,12 @@ function bindContentEvents() {
           showToast(humanizeApiError(error, "Не удалось загрузить пачки бланков"));
         }
       };
+      // Пачку удалили, пока окно было открыто: перечитываем пачки серии и перерисовываем список.
+      const reloadChairmanBatchPartsAfterDelete = async (series) => {
+        const message = await reloadDriverFlowBatchPartsAfterDelete(await getChairmanBatchState(series));
+        void refreshChairmanBatchControls();
+        return message;
+      };
       const chairmanNumberInput = document.getElementById(certificateTemplateMenu ? "chairmanCertificateBlankNumber" : "chairmanPrintBlankNumber");
       const setChairmanBlankBusy = (busy) => {
         if (chairmanPrintBlankState.blanks !== selectedPrintBlanks) return;
@@ -15032,7 +15029,9 @@ function bindContentEvents() {
           showToast(`Бланк ${blank.full_number} проверен, выбор записан в историю`);
         } catch (error) {
           selectedPrintBlanks.delete(series);
-          showToast(humanizeApiError(error, "Номер не найден в заведённых партиях или уже занят"));
+          showToast(isDeletedBlankPartError(error)
+            ? await reloadChairmanBatchPartsAfterDelete(series)
+            : humanizeApiError(error, "Номер не найден в заведённых партиях или уже занят"));
         } finally {
           setChairmanBlankBusy(false);
         }
@@ -15074,6 +15073,9 @@ function bindContentEvents() {
           chairmanBlankNumberEdited = false;
           chairmanManualDrafts.delete(normalizedSeries);
           return blank;
+        } catch (error) {
+          if (isDeletedBlankPartError(error)) throw new Error(await reloadChairmanBatchPartsAfterDelete(normalizedSeries));
+          throw error;
         } finally {
           setChairmanBlankBusy(false);
         }
@@ -15158,9 +15160,10 @@ function bindContentEvents() {
           if (!isCurrentLookup()) return null;
           selectedPrintBlanks.delete(normalizedSeries);
           if (input && !input.value) input.value = splitExistingBlankNumber(normalizedSeries);
-          if (!options.silent) {
-            showToast(humanizeApiError(error, `Свободный номер ${normalizedSeries} не найден`));
-          }
+          const message = isDeletedBlankPartError(error)
+            ? await reloadChairmanBatchPartsAfterDelete(normalizedSeries)
+            : humanizeApiError(error, `Свободный номер ${normalizedSeries} не найден`);
+          if (!options.silent) showToast(message);
           return null;
         } finally {
           setChairmanBlankBusy(false);

@@ -133,7 +133,7 @@ Findings come back as `- [Pn] <title> — <absolute path>:<lines>`, P0 highest. 
 - `app/services/` — business logic; route handlers call services, not ORM directly
 - `app/api/v1/routes/` — one module per resource, all mounted in `app/api/router.py` under `/api/v1`
 
-**Auth**: Passwords are hashed with argon2id (`app/core/security.py`). Legacy unsalted SHA-256 hashes still verify and are rewritten to argon2id on the next successful login (`needs_rehash`); there is no separate migration. No JWT: the token is `demo-token-<user_id>.<session_epoch>`, stored in localStorage on the frontend, and has no time expiry (sessions end only through "Выйти у всех"). Auth routes are in `app/api/v1/routes/auth.py`.
+**Auth**: Passwords are hashed with argon2id (`app/core/security.py`). Legacy unsalted SHA-256 hashes still verify and are rewritten to argon2id on the next successful login (`needs_rehash`); there is no separate migration. No JWT: the token is `demo-token-<user_id>.<session_epoch>`, stored in localStorage on the frontend, and has no time expiry (sessions end only through "Выйти у всех"). Auth routes are in `app/api/v1/routes/auth.py`. Account roles are only `employee` («Сотрудник», doctor and operator in one role) and `admin`; migration `20261205_0035` disabled the built-in `chairman` account and removed its role. «Председатель» elsewhere in the code is the commission doctor specialty (`doctor_role_id == "chairman"`), not an account role.
 
 **Key env vars** (see `.env.example`):
 - `DATABASE_URL` — full SQLAlchemy URL
@@ -151,7 +151,7 @@ The core business feature. Entry point: `app/services/document_generator.py::gen
 
 **Document context** is built in `app/services/document_context.py::build_document_context()`. It returns a `dict[str, str]` with 100+ named tokens covering client demographics, address parts, encounter details, doctor exam results, and driver license categories.
 
-**Blank forms** (`app/services/blank_forms.py`): numbered medical certificate blanks issued from center-specific ranges. Once issued for a document, the same blank is reused if the document is regenerated.
+**Blank forms** (`app/services/blank_forms.py`): numbered medical certificate blanks issued from center-specific ranges. Once issued for a document, the same blank is reused if the document is regenerated. A batch can be split into packs (`blank_batch_parts`), one per operator; numbers outside every pack are taken as «Без пачки». Deleting a pack only sets `deleted_at`: its numbers become «Без пачки» but keep `batch_part_id`, so auto-pick (`_skip_used_numbers`) still follows each pack's own order, and a deleted pack's `part_no` is never reused (`next_part_numbers`). A print window that still names a deleted pack gets 409 and reloads its pack list.
 
 **Generated files** are recorded in `generated_documents` table and stored on disk. Contract templates go into `storage/generated/contracts/`.
 

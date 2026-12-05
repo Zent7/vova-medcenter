@@ -111,6 +111,16 @@ test("в окне печати нет полей «Серия, номер, да�
   }
 });
 
+test("в окне печати остаётся кнопка «Печать дубликата»", async () => {
+  // Кнопка пока без действия, но клиника попросила оставить её на месте (декабрь 2026).
+  const w = driverWindow();
+  await w.context.openDriverPrintFlow();
+  assert.match(
+    w.html(),
+    /<button type="button" class="driver-print-classic__button driver-print-classic__button--duplicate" disabled>Печать дубликата<\/button>/,
+  );
+});
+
 test("«Найти номер» проверяет вписанный вручную номер и не заменяет его первым свободным", async () => {
   const w = driverWindow();
   await w.context.openDriverPrintFlow();

@@ -55,23 +55,31 @@ test("сотрудники и отчеты доступны только адм�
   }
 });
 
-test("«Бланки» открыты сотруднику, председателю и админу", () => {
-  for (const roleCode of ["admin", "chairman", "employee"]) {
+// Учетные записи бывают двух ролей: «Сотрудник» и «Админ». Роли «Председатель» больше нет:
+// председатель комиссии — врач в осмотре, а не учетная запись.
+test("«Бланки» открыты сотруднику и админу", () => {
+  for (const roleCode of ["admin", "employee"]) {
     assert.equal(allowedFor("canAccessBlanksWorkspace", roleCode), true, roleCode);
   }
-  for (const roleCode of ["doctor", "operator", ""]) {
+  for (const roleCode of ["chairman", "doctor", "operator", ""]) {
     assert.equal(allowedFor("canAccessBlanksWorkspace", roleCode), false, roleCode || "без роли");
   }
 });
 
-test("«Шаблоны» и «XML» остаются у админа и председателя", () => {
-  for (const roleCode of ["admin", "chairman"]) {
-    assert.equal(allowedFor("canAccessServiceWorkspace", roleCode), true, roleCode);
-  }
-  for (const roleCode of ["employee", ""]) {
+test("«Шаблоны» и «XML» — только у админа", () => {
+  assert.equal(allowedFor("canAccessServiceWorkspace", "admin"), true);
+  for (const roleCode of ["employee", "chairman", ""]) {
     assert.equal(allowedFor("canAccessServiceWorkspace", roleCode), false, roleCode || "без роли");
   }
   assert.match(appSource, /const SERVICE_WORKSPACE_PAGES = \["templates", "xml"\];/);
+});
+
+test("ни один раздел и ни одна кнопка не открываются по роли «Председатель»", () => {
+  assert.doesNotMatch(appSource, /roleCode\)?\s*===\s*"chairman"|\[[^\]]*"chairman"[^\]]*\]\.includes\(appState\.auth\.roleCode\)/);
+  assert.doesNotMatch(appSource, /role\?\.code !== "chairman"/);
+  assert.doesNotMatch(appSource, /chairman123|OFFLINE_CHAIRMAN_SESSION/);
+  const renderEmployeePage = extractFunction("renderEmployeePage");
+  assert.match(renderEmployeePage, /const canEndAllSessions = appState\.auth\.roleCode === "admin";/);
 });
 
 test("сотрудник — врач и оператор в одной учетной записи: бланки, касса и график работы", () => {

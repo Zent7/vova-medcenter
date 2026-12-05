@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Iterable
 
 from sqlalchemy import Integer, and_, case, cast, delete, func, not_, or_, select, update
@@ -134,7 +134,11 @@ class BlankPartsExistError(BlankServiceError):
 
 
 class BlankPartNotFoundError(BlankServiceError):
-    """Пачки нет: её удалили вместе с партией или очисткой бланков."""
+    """Пачки нет: её удалили сами или вместе с партией, или очисткой бланков."""
+
+
+class BlankPartGoneError(BlankServiceError):
+    """Номер просят из пачки, которой уже нет: окно печати открыли до её удаления."""
 
 
 class BlankPartNameInvalidError(BlankServiceError):
@@ -413,6 +417,35 @@ def create_batch(
     return batch
 
 
+def _lock_batch(db: Session, batch_id: int) -> BlankBatch | None:
+    """Партия под блокировкой строки: создание и удаление её пачек идут по одному."""
+
+    return db.execute(select(BlankBatch).where(BlankBatch.id == batch_id).with_for_update()).scalar_one_or_none()
+
+
+def _deleted_part_ids():
+    return select(BlankBatchPart.id).where(BlankBatchPart.deleted_at.is_not(None))
+
+
+def _without_active_part():
+    """Условие: номер не входит ни в одну действующую пачку.
+
+    Это номера «Без пачки»: в пачку их не брали или их пачку удалили.
+    """
+
+    return or_(BlankForm.batch_part_id.is_(None), BlankForm.batch_part_id.in_(_deleted_part_ids()))
+
+
+def _require_active_part(db: Session, part_id: int) -> None:
+    """Окно печати могли открыть до удаления пачки: из удалённой пачки номер не выдаём."""
+
+    part = db.get(BlankBatchPart, part_id)
+    if part is None or part.deleted_at is not None:
+        raise BlankPartGoneError(
+            "Этой пачки больше нет: её удалили. Выберите свою пачку или «Без пачки» заново"
+        )
+
+
 def normalize_batch_part_name(value: str | None) -> str | None:
     """Название пачки одной строкой без лишних пробелов; пустое значит «без названия»."""
 
@@ -447,26 +480,28 @@ def split_batch_into_parts(
     пересекаются. Размер пачки (pack_size) делит поровну всю партию, поэтому
     подходит только партии, у которой ещё нет пачек.
     ``names`` — названия пачек по порядку диапазонов; пустое название оставляет пачку без него.
+    Номера удалённых пачек — тоже номера без пачки: новая пачка забирает их наравне с
+    остальными, а номер удалённой пачки новой пачке не достаётся.
     """
 
     # Два оператора могут нажать кнопку одновременно. Блокировка партии
     # сериализует проверку пересечений с её пачками и создание новых.
-    batch = db.execute(
-        select(BlankBatch).where(BlankBatch.id == batch_id).with_for_update()
-    ).scalar_one_or_none()
+    batch = _lock_batch(db, batch_id)
     if batch is None or batch.deleted_at is not None:
         raise BlankServiceError("Партия не найдена")
     if (pack_size is None) == (ranges is None):
         raise BlankRangeInvalidError("Укажите диапазоны пачек или размер пачки")
     if pack_size is not None and pack_size < 1:
         raise BlankRangeInvalidError("Размер пачки должен быть больше нуля")
-    existing_parts = list(
+    batch_parts = list(
         db.execute(
             select(BlankBatchPart)
             .where(BlankBatchPart.batch_id == batch.id)
             .order_by(BlankBatchPart.number_from.asc(), BlankBatchPart.id.asc())
         ).scalars()
     )
+    existing_parts = [part for part in batch_parts if part.deleted_at is None]
+    deleted_part_ids = [part.id for part in batch_parts if part.deleted_at is not None]
 
     range_specs = list(ranges) if ranges is not None else []
     if pack_size is not None:
@@ -529,7 +564,14 @@ def split_batch_into_parts(
         raise BlankPartNameInvalidError("Названий пачек должно быть столько же, сколько пачек")
     part_names = [normalize_batch_part_name(name) for name in names] if names is not None else [None] * len(range_specs)
 
-    next_part_no = max((existing.part_no for existing in existing_parts), default=0) + 1
+    # Номер удалённой пачки остаётся занятым: в истории и журнале «Пачка 3» — всегда одна пачка.
+    # Тот же номер окно разбивки берёт из next_part_numbers.
+    next_part_no = max((existing.part_no for existing in batch_parts), default=0) + 1
+    without_part = (
+        or_(BlankForm.batch_part_id.is_(None), BlankForm.batch_part_id.in_(deleted_part_ids))
+        if deleted_part_ids
+        else BlankForm.batch_part_id.is_(None)
+    )
     parts: list[BlankBatchPart] = []
     for (number_from, number_to), part_name in zip(range_specs, part_names):
         part = BlankBatchPart(
@@ -545,7 +587,7 @@ def split_batch_into_parts(
             update(BlankForm)
             .where(
                 BlankForm.batch_id == batch.id,
-                BlankForm.batch_part_id.is_(None),
+                without_part,
                 BlankForm.number_value >= number_from,
                 BlankForm.number_value <= number_to,
             )
@@ -573,13 +615,73 @@ def split_batch_into_parts(
 
 
 def get_batch_part(db: Session, part_id: int) -> tuple[BlankBatchPart, BlankBatch]:
-    """Пачка вместе с её партией; удалённой партии пачек тоже нет."""
+    """Действующая пачка вместе с её партией; удалённой пачки и пачек удалённой партии нет."""
 
     part = db.get(BlankBatchPart, part_id)
     batch = db.get(BlankBatch, part.batch_id) if part is not None else None
-    if part is None or batch is None or batch.deleted_at is not None:
+    if part is None or part.deleted_at is not None or batch is None or batch.deleted_at is not None:
         raise BlankPartNotFoundError("Пачка не найдена. Обновите страницу")
     return part, batch
+
+
+def delete_batch_part(db: Session, *, part_id: int, user_id: int | None) -> dict[str, object]:
+    """Удаляет пачку: все её номера становятся номерами «Без пачки».
+
+    Свободные номера пачки оператор берёт пунктом «Без пачки» в окне печати, или из них
+    делают новую пачку. Выданные, испорченные и аннулированные номера и история выдачи не
+    меняются. Номера сохраняют ссылку на удалённую пачку: автоподбор «Без пачки» идёт по её
+    собственному порядку, поэтому её выданные номера не заставляют пропускать свободные
+    номера без пачки, а её свободные номера не пропускаются из-за чужих выданных.
+    """
+
+    part, batch = get_batch_part(db, part_id)
+    # Пачки партии создаются и удаляются по одной операции за раз (см. split_batch_into_parts).
+    # Пачку перечитываем уже под блокировкой: её могли удалить, пока мы ждали.
+    _lock_batch(db, batch.id)
+    part = db.execute(
+        select(BlankBatchPart).where(BlankBatchPart.id == part_id).execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if part is None or part.deleted_at is not None:
+        raise BlankPartNotFoundError("Пачка не найдена. Обновите страницу")
+
+    by_status = {
+        status: int(count or 0)
+        for status, count in db.execute(
+            select(BlankForm.status, func.count(BlankForm.id))
+            .where(BlankForm.batch_part_id == part.id)
+            .group_by(BlankForm.status)
+        ).all()
+    }
+    part.deleted_at = datetime.now(timezone.utc)
+    db.flush()
+
+    result: dict[str, object] = {
+        "id": part.id,
+        "batch_id": batch.id,
+        "part_no": part.part_no,
+        "name": part.name,
+        "number_from": part.number_from,
+        "number_to": part.number_to,
+        "free_count": by_status.get(BLANK_STATUS_FREE, 0),
+        "issued_count": by_status.get(BLANK_STATUS_ISSUED, 0),
+    }
+    write_audit_log(
+        db,
+        entity_type="blank_batch_part",
+        entity_id=part.id,
+        action="delete",
+        user_id=user_id or 1,
+        center_id=batch.center_id,
+        payload_json={
+            "batch_id": batch.id,
+            "part_no": part.part_no,
+            "name": part.name,
+            "number_from": part.number_from,
+            "number_to": part.number_to,
+            "forms_by_status": by_status,
+        },
+    )
+    return result
 
 
 def rename_batch_part(db: Session, *, part_id: int, name: str | None, user_id: int | None) -> BlankBatchPart:
@@ -608,8 +710,29 @@ def rename_batch_part(db: Session, *, part_id: int, name: str | None, user_id: i
     return part
 
 
+def next_part_numbers(db: Session, batch_ids: Iterable[int]) -> dict[int, int]:
+    """Номер следующей пачки каждой разбитой партии, как его даст split_batch_into_parts.
+
+    Удалённые пачки учитываются: их номера новым пачкам не достаются. Партии,
+    которую не разбивали, здесь нет: её первая пачка — «Пачка 1».
+    """
+
+    ids = list(batch_ids)
+    if not ids:
+        return {}
+    rows = db.execute(
+        select(BlankBatchPart.batch_id, func.max(BlankBatchPart.part_no))
+        .where(BlankBatchPart.batch_id.in_(ids))
+        .group_by(BlankBatchPart.batch_id)
+    ).all()
+    return {batch_id: int(last_part_no or 0) + 1 for batch_id, last_part_no in rows}
+
+
 def list_batch_parts_with_counts(db: Session, batch_ids: Iterable[int]) -> dict[int, list[dict[str, object]]]:
-    """Пачки по партиям с остатками: сколько свободных и выданных бланков в каждой."""
+    """Действующие пачки по партиям с остатками: сколько свободных и выданных бланков в каждой.
+
+    Удалённых пачек здесь нет: их номера показываются как номера «Без пачки».
+    """
 
     ids = list(batch_ids)
     if not ids:
@@ -617,7 +740,7 @@ def list_batch_parts_with_counts(db: Session, batch_ids: Iterable[int]) -> dict[
     parts = list(
         db.execute(
             select(BlankBatchPart)
-            .where(BlankBatchPart.batch_id.in_(ids))
+            .where(BlankBatchPart.batch_id.in_(ids), BlankBatchPart.deleted_at.is_(None))
             .order_by(BlankBatchPart.batch_id.asc(), BlankBatchPart.part_no.asc())
         ).scalars()
     )
@@ -653,8 +776,9 @@ def list_unassigned_free_ranges(db: Session, batch_ids: Iterable[int]) -> dict[i
     """Свободные номера партий, не вошедшие ни в одну пачку, сжатые в диапазоны.
 
     Из партии 1–10 с пачками 2–4 и 6–8 получится 1, 5 и 9–10. У партии без
-    пачек это все её свободные номера. Подряд идущие номера — один диапазон:
-    номер минус его порядковый номер в партии одинаков у всего диапазона.
+    пачек это все её свободные номера. Номера удалённой пачки тоже здесь.
+    Подряд идущие номера — один диапазон: номер минус его порядковый номер в
+    партии одинаков у всего диапазона.
     """
 
     ids = list(batch_ids)
@@ -669,7 +793,7 @@ def list_unassigned_free_ranges(db: Session, batch_ids: Iterable[int]) -> dict[i
         )
         .where(
             BlankForm.batch_id.in_(ids),
-            BlankForm.batch_part_id.is_(None),
+            _without_active_part(),
             BlankForm.status == BLANK_STATUS_FREE,
         )
         .subquery()
@@ -963,7 +1087,8 @@ def _skip_used_numbers(
     и виден в разделе «Бланки», но сам не предлагается. Считаем по партии, а не
     по серии: партию с меньшими номерами, заведённую позже, пропускать нельзя.
     В разбитой партии у каждой пачки свой порядок: выдача 501 из второй
-    пачки не должна пропускать свободные 1–500 первой пачки.
+    пачки не должна пропускать свободные 1–500 первой пачки. Удалённая пачка
+    сохраняет свой порядок: её номера ссылаются на неё и после удаления.
     Возвращает None, если ограничивать нечего.
     """
 
@@ -987,19 +1112,26 @@ def _skip_used_numbers(
         if used_up_to is None:
             continue
         in_batch = BlankForm.batch_id.is_(None) if batch_id is None else BlankForm.batch_id == batch_id
-        in_part = BlankForm.batch_part_id.is_(None) if part_id is None else BlankForm.batch_part_id == part_id
+        # У номера без пачки сравнение batch_part_id = N даёт в SQL не «ложь», а NULL, и NOT(...)
+        # отбрасывал такой номер: выдача 6 из пачки 6–8 прятала от «Без пачки» свободные 1 и 5.
+        in_part = (
+            BlankForm.batch_part_id.is_(None)
+            if part_id is None
+            else and_(BlankForm.batch_part_id.is_not(None), BlankForm.batch_part_id == part_id)
+        )
         conditions.append(and_(in_batch, in_part, BlankForm.number_value <= used_up_to))
     return not_(or_(*conditions)) if conditions else None
 
 
 def _outside_parts():
-    """Условие: номер заведённой партии, не вошедший ни в одну пачку.
+    """Условие: номер заведённой партии, не вошедший ни в одну действующую пачку.
 
-    Такие номера оператор берёт, выбрав «Без пачки» вместо своей пачки.
-    Остатки автонумерации сюда не входят: «Без пачки» — это заведённые бланки.
+    Такие номера оператор берёт, выбрав «Без пачки» вместо своей пачки; среди
+    них и номера удалённых пачек. Остатки автонумерации сюда не входят: «Без
+    пачки» — это заведённые бланки.
     """
 
-    return and_(BlankForm.batch_part_id.is_(None), _not_auto_numbered())
+    return and_(_without_active_part(), _not_auto_numbered())
 
 
 def get_next_free_form(
@@ -1024,6 +1156,7 @@ def get_next_free_form(
     if strict_only:
         query = query.where(_not_auto_numbered(), _not_certificate_series())
     if batch_part_id is not None:
+        _require_active_part(db, batch_part_id)
         query = query.where(BlankForm.batch_part_id == batch_part_id)
     if outside_parts:
         query = query.where(_outside_parts())
@@ -1054,7 +1187,7 @@ def get_form_by_printed_number(
 
     Для строгого бланка (ВУ) вписанный вручную номер должен быть из заведённой партии.
     С выбранной пачкой номер ищется только в ней, с «Без пачки» — только среди
-    номеров, не вошедших ни в одну пачку.
+    номеров, не вошедших ни в одну действующую пачку.
     """
 
     lookup_series = normalize_lookup_series(blank_type, series)
@@ -1072,6 +1205,7 @@ def get_form_by_printed_number(
     if strict_only:
         query = query.where(_not_auto_numbered(), _not_certificate_series())
     if batch_part_id is not None:
+        _require_active_part(db, batch_part_id)
         query = query.where(BlankForm.batch_part_id == batch_part_id)
     if outside_parts:
         query = query.where(_outside_parts())

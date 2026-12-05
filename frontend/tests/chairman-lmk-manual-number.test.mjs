@@ -45,6 +45,7 @@ function createResolver({ number = "66483001", cachedBlank, pick } = {}) {
   });
   context.getChairmanBatchState = async () => context.batchState;
   vm.runInContext(sourceBetween("function getDriverPrintBlankParts(", "function normalizeDriverPrintBlank("), context);
+  vm.runInContext(sourceBetween("function isDeletedBlankPartError(", "async function reloadDriverFlowBatchPartsAfterDelete("), context);
   vm.runInContext(sourceBetween(
     "const resolveChairmanPrintBlank = async",
     "chairmanPrintBlankState.resolveBlank = resolveChairmanPrintBlank",
