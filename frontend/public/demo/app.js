@@ -3951,10 +3951,16 @@ function closeDocumentTargetWindow(targetWindow) {
   }
 }
 
-// Тихая печать. Документ ставится в очередь печатного агента рабочего места и печатается без окна выбора принтера.
-// Если агента нет в сети, документ открывается, как раньше, и печатается вручную.
-// Возвращает: "printed" — напечатано агентом; "opened" — открыт для ручной печати; "pending" — агент взял задание,
-// но не подтвердил печать: второй раз не отправляем, проверяем принтер.
+// Тихая печать. Документ ставится в очередь печатного агента, выбранного на этом ПК («Печать на этом ПК»,
+// print-agents.js), и печатается без окна выбора принтера. Задание получает только этот агент.
+// Если агент не выбран, не в сети или не подтвердил прошлый документ, документ открывается, как раньше,
+// и печатается вручную.
+// Возвращает: "printed" — напечатано агентом; "opened" — открыт для ручной печати; "pending" — агент скачал
+// документ, но не подтвердил печать: документ у принтера, второй раз не отправляем, проверяем принтер.
+//
+// Сервер не отдает агенту задание, которое тот не взял за 90 секунд или не скачал за 30 секунд после
+// взятия. Программа ждет 120 секунд (SILENT_PRINT_WAIT_MS) — столько же, сколько сервер держит задание
+// годным к печати. Поэтому документ, открытый вручную, агент уже не напечатает: ни позже, ни на чужом бланке.
 async function printGeneratedDocumentDirectly(documentItem, options = {}) {
   const targetWindow = options.targetWindow || null;
   const fileName = documentItem?.fileName || documentItem?.file_name || "";
@@ -3968,20 +3974,55 @@ async function printGeneratedDocumentDirectly(documentItem, options = {}) {
     await openGeneratedDocumentDirectly(documentItem, options);
     return "opened";
   };
+  const printed = () => {
+    closeDocumentTargetWindow(targetWindow);
+    showToast(`Напечатано: ${title}`);
+    return "printed";
+  };
+  const unconfirmed = () => {
+    closeDocumentTargetWindow(targetWindow);
+    showToast(
+      `Агент не подтвердил печать «${title}»: документ у принтера и может выйти позже. Проверьте принтер и очередь печати Windows; второй раз не отправляйте.`,
+      12000,
+    );
+    return "pending";
+  };
+  // Итог задания по его статусу; null — задание еще в работе.
+  const settle = (current) => {
+    if (current?.status === "done") return printed();
+    // Агент скачал файл и пропал: документ мог напечататься, вручную его не открываем.
+    if (current?.status === "failed" && current.result_unknown) return unconfirmed();
+    if (current?.status === "failed") {
+      return openManually(`Печать не удалась: ${current.error || "ошибка печатного агента"}. Документ открыт для ручной печати.`);
+    }
+    if (current?.status === "cancelled") {
+      return openManually("Задание печати снято. Документ открыт для ручной печати.");
+    }
+    return null;
+  };
 
   if (!fileName) {
     return openManually();
+  }
+
+  const printTarget = readPrintTarget();
+  if (printTarget.mode === "manual") {
+    return openManually();
+  }
+  if (printTarget.mode !== "agent") {
+    return openManually("На этом ПК не выбран печатный агент: выберите его кнопкой с принтером в строке меню. Документ открыт для ручной печати.");
   }
 
   let job;
   try {
     job = await apiRequest("/print-jobs", {
       method: "POST",
-      body: { file_name: fileName, copies: 1 },
+      body: { file_name: fileName, copies: 1, agent_id: printTarget.agentId },
     });
   } catch (error) {
-    // 409 — печатного агента нет в сети. Документ открываем вручную и говорим, почему.
-    const reason = error?.status === 409 ? "Печатный агент не в сети." : "Не удалось отправить на печать.";
+    // 409 — агент этого ПК не в сети, отозван, печатает другой медцентр или не подтвердил прошлый
+    // документ. Причину называет сервер. Документ открываем вручную и говорим, почему.
+    const reason = error?.status === 409 && error.message ? `${error.message}.` : "Не удалось отправить на печать.";
     return openManually(`${reason} Документ открыт для ручной печати.`);
   }
 
@@ -3995,27 +4036,23 @@ async function printGeneratedDocumentDirectly(documentItem, options = {}) {
     } catch (error) {
       continue;
     }
-    if (current.status === "done") {
-      closeDocumentTargetWindow(targetWindow);
-      showToast(`Напечатано: ${title}`);
-      return "printed";
-    }
-    if (current.status === "failed" || current.status === "cancelled") {
-      return openManually(`Печать не удалась: ${current.error || "ошибка печатного агента"}. Документ открыт для ручной печати.`);
-    }
+    const outcome = settle(current);
+    if (outcome) return outcome;
   }
 
+  // Время вышло. Задание, файл которого агент не скачал, сервер уже снял: отмена это подтверждает.
+  let finalJob = null;
   try {
-    const cancelled = await apiRequest(`/print-jobs/${job.id}/cancel`, { method: "POST" });
-    if (cancelled?.status === "cancelled") {
-      return openManually("Печатный агент не ответил. Документ открыт для ручной печати.");
-    }
+    finalJob = await apiRequest(`/print-jobs/${job.id}/cancel`, { method: "POST" });
   } catch (error) {
-    // Агент уже взял задание: отменить его нельзя, и второй раз отправлять документ не будем.
+    // 409 — агент уже скачал файл: документ у принтера, отменить нельзя. Другая ошибка — состояние
+    // задания неизвестно. В обоих случаях второй раз документ не отправляем.
+    finalJob = null;
   }
-  closeDocumentTargetWindow(targetWindow);
-  showToast(`Агент взял «${title}», но не подтвердил печать. Проверьте принтер; второй раз не отправляйте.`);
-  return "pending";
+  if (finalJob?.status === "cancelled") {
+    return openManually("Печатный агент не ответил. Документ открыт для ручной печати.");
+  }
+  return settle(finalJob) || unconfirmed();
 }
 
 function buildTemplateFileUrl(templateId, centerId = null) {
@@ -11502,9 +11539,21 @@ function normalizeDriverPrintBlank(blank) {
   };
 }
 
-function renderDriverPrintResultPrompt({ printedDocument, printMessage }) {
+// Агент скачал документ, но не подтвердил печать (printOutcome "pending"): лист может выйти позже.
+// Если оператор вставит следующий бланк, пока задание висит в очереди Windows, документ выйдет на нем.
+function renderUnconfirmedPrintWarning(printOutcome) {
+  if (printOutcome !== "pending") return "";
+  return `
+    <div class="print-unconfirmed" role="alert">
+      <strong>Агент не подтвердил печать.</strong>
+      <p>Лист мог еще не выйти. Если его нет, откройте очередь печати Windows на этом ПК и удалите задание, прежде чем нажимать «Нет» и вставлять следующий бланк: иначе документ напечатается на нем.</p>
+    </div>`;
+}
+
+function renderDriverPrintResultPrompt({ printedDocument, printMessage, printOutcome = "" }) {
   return `
     <div class="print-result">
+      ${renderUnconfirmedPrintWarning(printOutcome)}
       <div class="print-result__summary">
         <div class="print-result__icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/><path d="M9 17.5h6"/></svg></div>
         <div class="print-result__summary-text">
@@ -11541,8 +11590,9 @@ function isTractorPrintVariant(variantId) {
   return String(variantId || "").startsWith("tractor");
 }
 
-function renderDriverFrontCheckPrompt() {
+function renderDriverFrontCheckPrompt(printOutcome = "") {
   return `
+    ${renderUnconfirmedPrintWarning(printOutcome)}
     <div class="driver-front-check">
       <div class="driver-front-check__icon">?</div>
       <div class="driver-front-check__text">
@@ -11971,12 +12021,13 @@ async function openDriverPrintFlow(options = {}) {
     }
   };
 
-  const handleStandardPrintResult = async (result, printedDocument) => {
+  const handleStandardPrintResult = async (result, printedDocument, printOutcome = "") => {
     openActionModal(
       "Результат печати",
       renderDriverPrintResultPrompt({
         printedDocument,
         printMessage: result.message,
+        printOutcome,
       }),
       "modal--print-result",
     );
@@ -11997,8 +12048,8 @@ async function openDriverPrintFlow(options = {}) {
     });
   };
 
-  const handleFrontPrintResult = async (result) => {
-    openActionModal("Результат печати:", renderDriverFrontCheckPrompt(), "modal--front-print-check");
+  const handleFrontPrintResult = async (result, printOutcome = "") => {
+    openActionModal("Результат печати:", renderDriverFrontCheckPrompt(printOutcome), "modal--front-print-check");
     document.getElementById("driverFrontCheckNo")?.addEventListener("click", async () => {
       await handleSpoiledBlank(result.generated_document_id);
     });
@@ -12077,9 +12128,9 @@ async function openDriverPrintFlow(options = {}) {
           showToast(humanizeApiError(error, "Не удалось подтвердить открытие оборота"));
         }
       } else if (isFrontDriverPrintVariant(variant.id)) {
-        await handleFrontPrintResult(result);
+        await handleFrontPrintResult(result, printOutcome);
       } else {
-        await handleStandardPrintResult(result, printedDocument);
+        await handleStandardPrintResult(result, printedDocument, printOutcome);
       }
     } catch (error) {
       if (options.targetWindow && !options.targetWindow.closed) {
@@ -15593,11 +15644,18 @@ function renderApp() {
     // В строке меню плашка узкая и длинное имя обрезается многоточием.
     authStatusLabel.title = authStatusLabel.textContent;
   }
+  // В узкой строке меню плашки с именем нет: имя остается в подсказке кнопки «Выйти».
+  if (signOutButton) {
+    signOutButton.title = isSignedIn && authStatusLabel ? `Выйти: ${authStatusLabel.textContent}` : "";
+  }
 
   // Кнопки входа и выхода стоят в шапке, а она общая для всех разделов, поэтому
   // "Выйти" доступна на любой странице и любой роли.
   showLoginButton?.classList.toggle("hidden", isSignedIn);
   signOutButton?.classList.toggle("hidden", !isSignedIn);
+  // «Печать на этом ПК» выбирают после входа: список агентов зависит от центров сотрудника.
+  document.getElementById("printTargetButton")?.classList.toggle("hidden", !isSignedIn);
+  renderPrintTargetButton();
 
   if (pageTitle) {
     pageTitle.textContent = repairDemoText(getPageTitle());
@@ -15745,6 +15803,10 @@ if (signOutButton) {
     signOutDemoStaff();
   });
 }
+
+document.getElementById("printTargetButton")?.addEventListener("click", () => {
+  void openPrintTargetDialog();
+});
 
 document.getElementById("performLogin")?.addEventListener("click", async () => {
   const login = document.getElementById("loginInput")?.value || "";

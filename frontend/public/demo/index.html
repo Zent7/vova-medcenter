@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>MedCenters Demo</title>
-    <link rel="stylesheet" href="./styles.css?v=20261204-blank-packs-by-numbers-v1" />
+    <link rel="stylesheet" href="./styles.css?v=20261205-print-on-this-pc-v1" />
   </head>
   <body>
     <div class="app-shell">
@@ -24,6 +24,11 @@
               <option value="ПЕРВАЯ ЗДРАВНИЦА">ПЕРВАЯ ЗДРАВНИЦА</option>
             </select>
           </label>
+          <!-- «Печать на этом ПК»: какой печатный агент печатает документы с этого компьютера (print-agents.js). -->
+          <button class="ghost-button print-target-button hidden" id="printTargetButton" type="button" data-mode="unset">
+            <svg class="print-target-button__icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/></svg>
+            <span class="print-target-button__label" data-print-target-label>Печать: выбрать</span>
+          </button>
           <div class="center-pill">
             <strong id="authStatusLabel">Гость</strong>
           </div>
@@ -94,8 +99,8 @@
     <script src="./work-schedule.js?v=20261204-employee-role-v1"></script>
     <script src="./work-status.js?v=20261108-marks-work-status-v1"></script>
     <script src="./audit-journal.js?v=20261107-centers-fact-from-marks-v1"></script>
-    <script src="./print-agents.js?v=20261201-print-agents-v1"></script>
-    <script src="./app.js?v=20261204-blank-packs-by-numbers-v1"></script>
+    <script src="./print-agents.js?v=20261205-print-on-this-pc-v1"></script>
+    <script src="./app.js?v=20261205-print-on-this-pc-v1"></script>
     <script src="./blanks-page.js?v=20261204-blank-packs-by-numbers-v1"></script>
     <script src="./services-page.js?v=20261030-semd-services-group-v1"></script>
     <script src="./client-modal.js?v=20261126-driver-price-catalog-v1"></script>

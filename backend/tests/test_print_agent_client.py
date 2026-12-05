@@ -2,16 +2,20 @@
 
 Агент загружается из print_agent/main.py. Печать и сеть подменяются: тест проверяет, что агент
 скачивает файл только с настроенного сервера, печатает нужное число копий, сообщает результат
-(в том числе ошибку печати) и не оставляет временный файл.
+(в том числе ошибку печати) и не оставляет временный файл. «Напечатано» агент отвечает, только если
+документ ушел на принтер: тестовый режим и файл, который сервер не отдал, — это «не напечатано».
 """
 
 import importlib.util
+import io
 import logging
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
 
 
 AGENT_PATH = Path(__file__).resolve().parents[2] / "print_agent" / "main.py"
@@ -26,10 +30,11 @@ TICKET_PATH = "/api/v1/documents/print-ticket/token123/a.docx"
 
 
 class FakeClient:
-    def __init__(self) -> None:
+    def __init__(self, download_error: Exception | None = None) -> None:
         self.downloads: list[str] = []
         self.reports: list[tuple[int, bool, str | None]] = []
         self.next_job: dict | None = None
+        self.download_error = download_error
 
     def claim(self):
         job, self.next_job = self.next_job, None
@@ -37,6 +42,8 @@ class FakeClient:
 
     def download(self, url: str, target: Path) -> None:
         self.downloads.append(url)
+        if self.download_error is not None:
+            raise self.download_error
         target.write_bytes(b"document")
 
     def report(self, job_id: int, *, ok: bool, error: str | None = None) -> None:
@@ -113,6 +120,19 @@ class PrintAgentDownloadTests(unittest.TestCase):
         self.assertEqual(target.name, "bad name_.docx")
         self.assertEqual(target.parent.name, "vova-print-agent")
 
+    def test_refused_file_raises_with_the_reason_from_the_server(self):
+        # Снятое программой задание сервер не отдает (410): агент пишет причину и ничего не печатает.
+        body = json.dumps({"detail": "Задание печати отменено или устарело: файл не выдан"}).encode("utf-8")
+        refused = HTTPError(PRINT_URL + TICKET_PATH, 410, "Gone", {}, io.BytesIO(body))
+        client = agent.ServerClient(agent.AgentConfig(server=PRINT_URL, token="t"))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(agent, "urlopen", side_effect=refused):
+            target = Path(tmp) / "a.docx"
+            with self.assertRaises(agent.PrintAgentError) as ctx:
+                client.download(PRINT_URL + TICKET_PATH, target)
+            self.assertFalse(target.exists())
+        self.assertIn("410", str(ctx.exception))
+        self.assertIn("отменено или устарело", str(ctx.exception))
+
 
 class PrintAgentJobTests(unittest.TestCase):
     def setUp(self):
@@ -152,12 +172,24 @@ class PrintAgentJobTests(unittest.TestCase):
         agent.handle_job(_job(), config=self.config, client=self.client, print_fn=print_fn)
         self.assertEqual(self.client.reports, [(7, False, "Принтер выключен")])
 
-    def test_dry_run_does_not_print_but_still_reports(self):
+    def test_dry_run_does_not_print_and_reports_not_printed(self):
+        # Раньше тестовый режим отвечал «напечатано»: программа считала документ выданным,
+        # а клиент уходил без него. Теперь программа откроет документ для ручной печати.
         def print_fn(path, printer_name, copies):
             raise AssertionError("в тестовом режиме печать не вызывается")
 
         agent.handle_job(_job(), config=self.config, client=self.client, print_fn=print_fn, dry_run=True)
-        self.assertEqual(self.client.reports, [(7, True, None)])
+        self.assertEqual(self.client.reports, [(7, False, agent.DRY_RUN_ERROR)])
+        self.assertIn("тестовом режиме", agent.DRY_RUN_ERROR)
+
+    def test_file_refused_by_server_is_not_printed(self):
+        client = FakeClient(download_error=agent.PrintAgentError("Сервер не отдал файл (410): задание снято"))
+
+        def print_fn(path, printer_name, copies):
+            raise AssertionError("файл не скачан: печатать нечего")
+
+        agent.handle_job(_job(), config=self.config, client=client, print_fn=print_fn)
+        self.assertEqual(client.reports, [(7, False, "Сервер не отдал файл (410): задание снято")])
 
     def test_bad_copies_fall_back_to_one(self):
         printed = []

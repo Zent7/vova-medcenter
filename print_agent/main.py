@@ -55,8 +55,11 @@ HTTP_TIMEOUT_SECONDS = 20
 DOWNLOAD_TIMEOUT_SECONDS = 60
 MAX_COPIES = 20
 TOKEN_HEADER = "X-Print-Agent-Token"
-USER_AGENT = "VovaPrintAgent/2.0"
+USER_AGENT = "VovaPrintAgent/2.1"
 PRINT_TICKET_PATH = "/api/v1/documents/print-ticket/"
+# Тестовый режим отвечает серверу «не напечатано»: программа откроет документ для ручной печати.
+# Ответ «напечатано» оставил бы клиента без документа, а сотрудника — с неверной отметкой.
+DRY_RUN_ERROR = "Агент в тестовом режиме: документ не отправлен на принтер"
 
 log = logging.getLogger("vova-print-agent")
 
@@ -102,6 +105,13 @@ def print_file_url(config: AgentConfig, file_url: str) -> str:
     return f"{config.server}{path}"
 
 
+def _http_error_detail(exc: HTTPError) -> str:
+    try:
+        return str(json.loads(exc.read().decode("utf-8")).get("detail", "")) or str(exc.reason)
+    except (ValueError, AttributeError, OSError):
+        return str(exc.reason)
+
+
 class ServerClient:
     """Вызовы API печатного агента. Все запросы идут наружу, к серверу клиники."""
 
@@ -124,12 +134,7 @@ class ServerClient:
             with urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
                 return json.loads(response.read().decode("utf-8") or "{}")
         except HTTPError as exc:
-            detail = ""
-            try:
-                detail = str(json.loads(exc.read().decode("utf-8")).get("detail", ""))
-            except (ValueError, AttributeError):
-                pass
-            raise PrintAgentError(f"Сервер ответил {exc.code}: {detail or exc.reason}") from exc
+            raise PrintAgentError(f"Сервер ответил {exc.code}: {_http_error_detail(exc)}") from exc
 
     def heartbeat(self) -> dict[str, Any]:
         return self._post("/heartbeat")
@@ -141,9 +146,13 @@ class ServerClient:
         self._post(f"/jobs/{job_id}/result", {"ok": ok, "error": error})
 
     def download(self, url: str, target: Path) -> None:
+        """Скачивает файл задания. Снятое или устаревшее задание сервер не отдает (410): его не печатаем."""
         request = Request(url, headers={"User-Agent": USER_AGENT})
-        with urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
-            target.write_bytes(response.read())
+        try:
+            with urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
+                target.write_bytes(response.read())
+        except HTTPError as exc:
+            raise PrintAgentError(f"Сервер не отдал файл ({exc.code}): {_http_error_detail(exc)}") from exc
 
 
 def download_path(file_name: str) -> Path:
@@ -159,6 +168,18 @@ def download_path(file_name: str) -> Path:
         target = temp_dir / f"{stem}-{counter}{suffix}"
         counter += 1
     return target
+
+
+def _after_print(step: Callable[[], object], what: str) -> None:
+    """Закрывает Word или Excel после печати. Сбой здесь не делает печать неудачной.
+
+    Если PrintOut прошел, документ уже у принтера. Ответ «не напечатано» из-за того, что Word не
+    закрылся, заставил бы сотрудника напечатать документ второй раз.
+    """
+    try:
+        step()
+    except Exception as exc:  # noqa: BLE001 - любая ошибка COM при закрытии только пишется в журнал
+        log.warning("Не удалось %s: %s", what, exc)
 
 
 def _ensure_active_printer(active_printer: object, printer_name: str, app_name: str) -> None:
@@ -195,15 +216,12 @@ def print_word_document(file_path: Path, printer_name: str | None, copies: int) 
         document.PrintOut(Background=False, Copies=copies)
     finally:
         if document is not None:
-            document.Close(False)
+            _after_print(lambda: document.Close(False), "закрыть документ в Word")
         if word is not None:
             if previous_printer:
-                try:
-                    word.ActivePrinter = previous_printer
-                except Exception:
-                    pass
-            word.Quit()
-        pythoncom.CoUninitialize()
+                _after_print(lambda: setattr(word, "ActivePrinter", previous_printer), "вернуть принтер Word")
+            _after_print(word.Quit, "закрыть Word")
+        _after_print(pythoncom.CoUninitialize, "освободить COM")
 
 
 def _windows_printer_names() -> set[str]:
@@ -237,10 +255,10 @@ def print_excel_workbook(file_path: Path, printer_name: str | None, copies: int)
             workbook.PrintOut(Copies=copies)
     finally:
         if workbook is not None:
-            workbook.Close(False)
+            _after_print(lambda: workbook.Close(False), "закрыть книгу в Excel")
         if excel is not None:
-            excel.Quit()
-        pythoncom.CoUninitialize()
+            _after_print(excel.Quit, "закрыть Excel")
+        _after_print(pythoncom.CoUninitialize, "освободить COM")
 
 
 def print_file(file_path: Path, printer_name: str | None, copies: int) -> None:
@@ -276,7 +294,10 @@ def handle_job(
     print_fn: PrintFn,
     dry_run: bool = False,
 ) -> None:
-    """Печатает одно задание и сообщает результат серверу. Ошибку печати тоже отправляем на сервер."""
+    """Печатает одно задание и сообщает результат серверу. Ошибку печати тоже отправляем на сервер.
+
+    «Напечатано» отправляется, только если документ ушел на принтер.
+    """
     job_id = int(job["id"])
     file_name = str(job.get("file_name") or "")
     copies = int(job.get("copies") or 1)
@@ -290,9 +311,10 @@ def handle_job(
         client.download(print_file_url(config, str(job["file_url"])), target)
         if dry_run:
             log.info("Тестовый режим: задание %s не отправлено на принтер", job_id)
-        else:
-            print_fn(target, printer_name, copies)
-            log.info("Напечатано: задание %s, копий %s", job_id, copies)
+            _report_with_retries(client, job_id, ok=False, error=DRY_RUN_ERROR)
+            return
+        print_fn(target, printer_name, copies)
+        log.info("Напечатано: задание %s, копий %s", job_id, copies)
         _report_with_retries(client, job_id, ok=True)
     except Exception as exc:  # любая ошибка печати возвращается на сервер и видна сотруднику
         message = str(exc) or exc.__class__.__name__
@@ -353,7 +375,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Печатный агент Vova Medcenter: тихая печать из очереди сервера")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH, help="путь к agent.json")
     parser.add_argument("--check", action="store_true", help="проверить связь с сервером и выйти")
-    parser.add_argument("--dry-run", action="store_true", help="забирать задания, но не отправлять их на принтер")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="забирать задания, но не отправлять их на принтер (сервер получит ответ «не напечатано»)",
+    )
     return parser.parse_args(argv)
 
 

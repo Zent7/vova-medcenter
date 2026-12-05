@@ -2,7 +2,8 @@
 
 COM-объекты Word и Excel подменяются. Проверяем, что принтер выбирается до печати, что имя с портом
 («… на USB001:») принимается, а если Office не выбрал принтер, печать отменяется, и лист не уходит
-на принтер по умолчанию.
+на принтер по умолчанию. Сбой при закрытии Word или Excel после печати не превращает напечатанный
+документ в «не напечатано»: иначе сотрудник напечатал бы его второй раз.
 """
 
 import importlib.util
@@ -28,18 +29,29 @@ class FakeDocument:
         self.app = app
 
     def PrintOut(self, **kwargs) -> None:
+        if self.app.print_error is not None:
+            raise self.app.print_error
         self.app.printed_on = kwargs.get("ActivePrinter") or self.app.ActivePrinter
         self.app.copies = kwargs.get("Copies")
 
     def Close(self, *args) -> None:
-        pass
+        if self.app.close_error is not None:
+            raise self.app.close_error
 
 
 class FakeOffice:
     """Имитация COM-приложения Word или Excel. ignore_printer=True: выбор принтера не срабатывает."""
 
-    def __init__(self, *, ignore_printer: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        ignore_printer: bool = False,
+        close_error: Exception | None = None,
+        print_error: Exception | None = None,
+    ) -> None:
         self.ignore_printer = ignore_printer
+        self.close_error = close_error
+        self.print_error = print_error
         self._active = DEFAULT_PRINTER
         self.printed_on: str | None = None
         self.copies: int | None = None
@@ -114,6 +126,39 @@ class PrintToConfiguredPrinterTests(unittest.TestCase):
             with self.assertRaises(agent.PrintAgentError):
                 agent.print_word_document(Path("certificate.docx"), PRINTER, 1)
         self.assertIsNone(app.printed_on)
+        self.assertTrue(app.quit_called)
+
+
+class CloseAfterPrintTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._log_patch = patch.object(agent.log, "warning")
+        self.warning = self._log_patch.start()
+
+    def tearDown(self) -> None:
+        self._log_patch.stop()
+
+    def test_word_close_error_after_printing_is_not_a_print_failure(self) -> None:
+        app = FakeOffice(close_error=RuntimeError("Word не закрыл документ"))
+        with patch.dict(sys.modules, _com_modules(app)):
+            agent.print_word_document(Path("certificate.docx"), PRINTER, 1)
+        self.assertTrue(app.printed_on.startswith(PRINTER))
+        self.assertTrue(app.quit_called)
+        self.warning.assert_called()
+
+    def test_excel_close_error_after_printing_is_not_a_print_failure(self) -> None:
+        app = FakeOffice(close_error=RuntimeError("Excel не закрыл книгу"))
+        with patch.dict(sys.modules, _com_modules(app)), patch.object(
+            agent, "_windows_printer_names", return_value={PRINTER}
+        ):
+            agent.print_excel_workbook(Path("blank.xlsx"), PRINTER, 1)
+        self.assertEqual(app.printed_on, PRINTER)
+        self.assertTrue(app.quit_called)
+
+    def test_print_error_is_not_hidden_by_a_close_error(self) -> None:
+        app = FakeOffice(print_error=RuntimeError("Принтер выключен"), close_error=RuntimeError("не закрылся"))
+        with patch.dict(sys.modules, _com_modules(app)):
+            with self.assertRaisesRegex(RuntimeError, "Принтер выключен"):
+                agent.print_word_document(Path("certificate.docx"), PRINTER, 1)
         self.assertTrue(app.quit_called)
 
 

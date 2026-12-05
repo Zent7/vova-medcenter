@@ -7,6 +7,8 @@ from app.db.base import Base
 
 PRINT_JOB_QUEUED = "queued"
 PRINT_JOB_CLAIMED = "claimed"
+# Агент скачал файл задания: документ ушел на принтер, отменить его уже нельзя.
+PRINT_JOB_PRINTING = "printing"
 PRINT_JOB_DONE = "done"
 PRINT_JOB_FAILED = "failed"
 PRINT_JOB_CANCELLED = "cancelled"
@@ -17,7 +19,7 @@ class PrintAgent(Base):
 
     Сервер ничего не открывает к компьютеру клиники: агент ходит наружу, поэтому
     браузер не обращается к localhost. Токен хранится только хешем sha256.
-    center_id пустой — агент берет задания всех центров.
+    center_id пустой — агент печатает документы всех центров.
     """
 
     __tablename__ = "print_agents"
@@ -34,7 +36,11 @@ class PrintAgent(Base):
 
 
 class PrintJob(Base):
-    """Задание печати готового документа. Файл берется из generated_documents при выдаче агенту."""
+    """Задание печати готового документа. Файл берется из generated_documents при выдаче агенту.
+
+    agent_id — агент компьютера, на котором нажали «Печать». Задание получает только он:
+    иначе документ выходил на принтере другого рабочего места, на бланке другого клиента.
+    """
 
     __tablename__ = "print_jobs"
 

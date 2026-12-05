@@ -35,6 +35,7 @@ from app.services.new_xls_templates import (
     validate_editable_xls_template,
     validate_legacy_editable_xls_template,
 )
+from app.services.print_queue import PrintQueueError, begin_job_printing
 from app.services.template_catalog import (
     SUPPORTED_TEMPLATE_EXTENSIONS,
     get_template_override_path,
@@ -64,6 +65,8 @@ _DOCUMENT_MEDIA_TYPES = {
 _PRINT_TICKET_TTL_SECONDS = 600
 _print_ticket_lock = Lock()
 _print_tickets: dict[str, tuple[Path, datetime]] = {}
+# Ссылки печатного агента привязаны к заданию печати: токен ссылки → номер задания.
+_print_ticket_jobs: dict[str, int] = {}
 
 
 def _document_media_type(file_path: Path) -> str:
@@ -110,6 +113,7 @@ def _cleanup_expired_print_tickets(now: datetime) -> None:
     expired = [token for token, (_, expires_at) in _print_tickets.items() if expires_at <= now]
     for token in expired:
         _print_tickets.pop(token, None)
+        _print_ticket_jobs.pop(token, None)
 
 
 def _role_code(user: User) -> str:
@@ -457,14 +461,25 @@ def create_generated_file_print_ticket(
     return issue_print_ticket(file_path, request)
 
 
-def issue_print_ticket(file_path: Path, request: Request) -> DocumentPrintTicketResponse:
-    """Выдает временную публичную ссылку на файл. Ею пользуются браузер и печатный агент."""
+def issue_print_ticket(
+    file_path: Path,
+    request: Request,
+    *,
+    print_job_id: int | None = None,
+) -> DocumentPrintTicketResponse:
+    """Выдает временную публичную ссылку на файл. Ею пользуются браузер и печатный агент.
+
+    Ссылка агента привязана к заданию печати (print_job_id): по ней файл отдается один раз и
+    только пока задание взято и не снято. Путь у нее тот же, поэтому старый агент ее принимает.
+    """
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(seconds=_PRINT_TICKET_TTL_SECONDS)
     token = secrets.token_urlsafe(32)
     with _print_ticket_lock:
         _cleanup_expired_print_tickets(now)
         _print_tickets[token] = (file_path, expires_at)
+        if print_job_id is not None:
+            _print_ticket_jobs[token] = print_job_id
 
     return DocumentPrintTicketResponse(
         file_name=file_path.name,
@@ -495,7 +510,25 @@ def _download_print_ticket(token: str) -> FileResponse:
     )
 
 
-def _serve_print_ticket(token: str, request: Request) -> Response:
+def _begin_print_job_download(token: str, db: Session | None) -> None:
+    """Перед выдачей файла задания печати переводит задание в «печатается».
+
+    Снятое, просроченное или уже скачанное задание получает 410: агент не напечатает документ,
+    от которого программа отказалась и который сотрудник, возможно, уже печатает вручную.
+    """
+    with _print_ticket_lock:
+        job_id = _print_ticket_jobs.get(token)
+    if job_id is None:
+        return
+    if db is None:
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail="Задание печати недоступно")
+    try:
+        begin_job_printing(db, job_id, datetime.now(timezone.utc))
+    except PrintQueueError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
+def _serve_print_ticket(token: str, request: Request, db: Session | None = None) -> Response:
     file_response = _download_print_ticket(token)
     if request.method == "OPTIONS":
         return Response(
@@ -513,6 +546,7 @@ def _serve_print_ticket(token: str, request: Request) -> Response:
             media_type=file_response.media_type,
             headers=headers,
         )
+    _begin_print_job_download(token, db)
     return file_response
 
 
@@ -521,8 +555,13 @@ def _serve_print_ticket(token: str, request: Request) -> Response:
     methods=["GET", "HEAD", "OPTIONS"],
     name="download_print_ticket_file_named",
 )
-def download_print_ticket_file_named(token: str, file_name: str, request: Request) -> Response:
-    return _serve_print_ticket(token, request)
+def download_print_ticket_file_named(
+    token: str,
+    file_name: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> Response:
+    return _serve_print_ticket(token, request, db)
 
 
 @public_router.api_route(
@@ -530,8 +569,8 @@ def download_print_ticket_file_named(token: str, file_name: str, request: Reques
     methods=["GET", "HEAD", "OPTIONS"],
     name="download_print_ticket_file",
 )
-def download_print_ticket_file(token: str, request: Request) -> Response:
-    return _serve_print_ticket(token, request)
+def download_print_ticket_file(token: str, request: Request, db: Session = Depends(get_db)) -> Response:
+    return _serve_print_ticket(token, request, db)
 
 
 @router.get("/generated/{file_name}")

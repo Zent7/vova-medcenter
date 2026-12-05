@@ -6917,8 +6917,9 @@ body[data-page="calendar"] .sidebar .topbar-actions {
 }
 
 /* Меню и блок справа вместе уже не помещаются в одну строку: имя сотрудника
-   прячем, иначе у меню появится прокрутка и строка станет выше. */
-@media (max-width: 1340px) {
+   прячем, иначе у меню появится прокрутка и строка станет выше. С кнопкой
+   «Печать на этом ПК» место кончается раньше; имя видно в подсказке «Выйти». */
+@media (max-width: 1599px) {
   .sidebar .center-pill {
     display: none;
   }
@@ -7924,4 +7925,143 @@ table.wst-marks__table td:last-child,
   font-family: Consolas, "Courier New", monospace;
   word-break: break-all;
   user-select: all;
+}
+
+/* «Печать на этом ПК» (print-agents.js): какой агент печатает документы с этого компьютера.
+   Пока агент не выбран, кнопка выделена: документы открываются для ручной печати. */
+.print-target-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+}
+
+.print-target-button__icon {
+  flex: 0 0 auto;
+}
+
+.print-target-button__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.print-target-button[data-mode="agent"] {
+  border-color: rgba(20, 125, 114, 0.55);
+  color: #0f5f56;
+}
+
+.print-target-button[data-mode="unset"] {
+  border-color: var(--warn);
+  background: #fff6e6;
+  color: #7d4c07;
+}
+
+/* В строке меню кнопка — значок: меню оператора на 1366–1440px занимает почти всю строку.
+   Цвет и подсказка говорят, что выбрано; подпись видна только на очень широком экране. */
+.sidebar .print-target-button {
+  padding: 7px 9px;
+}
+
+.sidebar .print-target-button__label {
+  display: none;
+}
+
+@media (min-width: 1800px) {
+  .sidebar .print-target-button__label {
+    display: inline;
+  }
+}
+
+#actionModal.modal--print-target .modal__card {
+  width: min(560px, calc(100% - 32px));
+  margin: 10vh auto 16px;
+  border-radius: 20px;
+}
+
+.print-target {
+  display: grid;
+  gap: 12px;
+}
+
+.print-target__hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.print-target__list {
+  display: grid;
+  gap: 8px;
+}
+
+.print-target__option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-strong);
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.print-target__option:hover,
+.print-target__option:focus-visible {
+  border-color: var(--accent);
+}
+
+.print-target__option.is-selected {
+  border-color: var(--accent);
+  background: #e8f7f4;
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.print-target__name {
+  font-weight: 800;
+}
+
+.print-target__status {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.print-target__status--online {
+  color: var(--accent-deep);
+}
+
+.print-target__status--offline {
+  color: var(--warn);
+}
+
+.print-target__details {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Агент не подтвердил печать: предупреждение над вопросом «Бланк напечатался?». */
+.print-unconfirmed {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn);
+  border-radius: 10px;
+  background: #fff6e6;
+  color: #5c3a06;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.print-unconfirmed p {
+  margin: 4px 0 0;
+}
+
+.modal--front-print-check .print-unconfirmed {
+  border-radius: 0;
+  font: 12px/1.25 "Arial Cyr", Arial, sans-serif;
 }

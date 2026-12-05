@@ -1,11 +1,21 @@
 """Очередь тихой печати.
 
-Сотрудник ставит готовый документ в очередь своего центра. Печатный агент на рабочем месте
-сам опрашивает сервер, забирает задание, печатает его и сообщает результат. Агенту нужен
-только исходящий доступ к серверу, поэтому браузер никогда не обращается к localhost.
+Сотрудник ставит готовый документ в очередь агента своего компьютера: агента выбирают один
+раз на каждом ПК в программе («Печать на этом ПК»). Печатный агент на рабочем месте сам
+опрашивает сервер, забирает задание, скачивает файл, печатает его и сообщает результат. Агенту
+нужен только исходящий доступ к серверу, поэтому браузер никогда не обращается к localhost.
 
-Задание не переотправляется само: если агент пропал после выдачи, задание помечается ошибкой,
-чтобы документ не напечатался дважды.
+Документ не должен выйти дважды или позже, на бланке другого клиента. Поэтому:
+- задание получает только агент компьютера, на котором нажали «Печать», а не любой агент центра;
+- задание, которое агент не взял за QUEUE_TIMEOUT, или файл которого не скачал за FILE_TIMEOUT
+  после взятия, снимается: программа к этому времени уже открыла документ для ручной печати;
+- файл агенту отдается по ссылке, привязанной к заданию, и только пока задание взято и не снято
+  (begin_job_printing). Отмененное или просроченное задание не напечатает даже старый агент,
+  который сам ничего не проверяет. Скачанный файл ушел на принтер: такое задание отменить нельзя;
+- задание не переотправляется само: если агент пропал после скачивания, задание помечается
+  ошибкой, а сотрудник проверяет принтер;
+- пока агент не подтвердил документ, который скачал больше PRINTING_STUCK_AFTER назад, новое
+  задание ему не ставится: оно вышло бы следом за зависшим, на бланке для следующей печати.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -22,6 +32,7 @@ from app.models.print_queue import (
     PRINT_JOB_CLAIMED,
     PRINT_JOB_DONE,
     PRINT_JOB_FAILED,
+    PRINT_JOB_PRINTING,
     PRINT_JOB_QUEUED,
     PrintAgent,
     PrintJob,
@@ -29,11 +40,25 @@ from app.models.print_queue import (
 
 # Агент считается в сети, если опрашивал сервер не позже этого срока.
 AGENT_ONLINE_WINDOW = timedelta(seconds=60)
-# Задание, которое агент взял и не отчитался, через это время помечается ошибкой.
+# Задание, которое агент не взял за этот срок, уже не печатается. Свободный агент берет задание
+# за пару секунд: дольше оно ждет, только если агент завис или занят.
+QUEUE_TIMEOUT = timedelta(seconds=90)
+# Взятое задание, файл которого агент не скачал за этот срок, тоже не печатается.
+# QUEUE_TIMEOUT + FILE_TIMEOUT — сколько программа ждет агента (SILENT_PRINT_WAIT_MS в app.js):
+# когда она сдается и открывает документ вручную, нескачанный файл агенту уже не отдается.
+FILE_TIMEOUT = timedelta(seconds=30)
+# Задание, файл которого агент скачал, но результат не прислал, через это время помечается ошибкой.
 CLAIM_TIMEOUT = timedelta(minutes=5)
+# Документ печатается за 10–20 секунд. Если агент не подтвердил его за минуту, Word или принтер
+# завис, и новые задания этому агенту не ставятся, пока он не ответит или не пройдет CLAIM_TIMEOUT.
+PRINTING_STUCK_AFTER = timedelta(seconds=60)
 MAX_COPIES = 20
 MAX_ERROR_LENGTH = 500
 _CLAIM_ATTEMPTS = 5
+
+QUEUE_TIMEOUT_ERROR = f"Агент не взял задание за {int(QUEUE_TIMEOUT.total_seconds())} секунд"
+FILE_TIMEOUT_ERROR = "Агент не скачал файл документа вовремя"
+NO_RESULT_ERROR = "Агент не сообщил результат печати: проверьте принтер"
 
 
 class PrintQueueError(Exception):
@@ -109,22 +134,38 @@ def touch_agent(db: Session, agent: PrintAgent, now: datetime) -> None:
     db.commit()
 
 
-def _agents_for_center(db: Session, center_id: int | None) -> list[PrintAgent]:
+def list_selectable_agents(db: Session, center_ids: list[int] | None) -> list[PrintAgent]:
+    """Агенты, из которых сотрудник выбирает агент своего ПК: действующие, его центров и без центра.
+
+    center_ids None — все центры (админ).
+    """
     query = select(PrintAgent).where(PrintAgent.revoked_at.is_(None))
-    if center_id is not None:
-        query = query.where(or_(PrintAgent.center_id.is_(None), PrintAgent.center_id == center_id))
-    return list(db.execute(query).scalars())
+    if center_ids is not None:
+        query = query.where(or_(PrintAgent.center_id.is_(None), PrintAgent.center_id.in_(center_ids)))
+    return list(db.execute(query.order_by(PrintAgent.name, PrintAgent.id)).scalars())
 
 
-def has_online_agent(db: Session, center_id: int | None, now: datetime) -> bool:
-    return any(agent_is_online(agent, now) for agent in _agents_for_center(db, center_id))
+def expire_stale_jobs(db: Session, now: datetime) -> None:
+    """Снимает задания, которые уже не должны печататься, и зависшие на агенте.
 
-
-def expire_stale_claims(db: Session, now: datetime) -> None:
+    Невзятое за QUEUE_TIMEOUT и нескачанное за FILE_TIMEOUT задание не напечатается: файл ему
+    больше не отдадут. Скачанное, но без ответа за CLAIM_TIMEOUT могло и напечататься: в ошибке
+    так и сказано, чтобы сотрудник проверил принтер.
+    """
     db.execute(
         update(PrintJob)
-        .where(PrintJob.status == PRINT_JOB_CLAIMED, PrintJob.claimed_at < now - CLAIM_TIMEOUT)
-        .values(status=PRINT_JOB_FAILED, error="Агент не ответил вовремя", finished_at=now)
+        .where(PrintJob.status == PRINT_JOB_QUEUED, PrintJob.created_at < now - QUEUE_TIMEOUT)
+        .values(status=PRINT_JOB_FAILED, error=QUEUE_TIMEOUT_ERROR, finished_at=now)
+    )
+    db.execute(
+        update(PrintJob)
+        .where(PrintJob.status == PRINT_JOB_CLAIMED, PrintJob.claimed_at < now - FILE_TIMEOUT)
+        .values(status=PRINT_JOB_FAILED, error=FILE_TIMEOUT_ERROR, finished_at=now)
+    )
+    db.execute(
+        update(PrintJob)
+        .where(PrintJob.status == PRINT_JOB_PRINTING, PrintJob.claimed_at < now - CLAIM_TIMEOUT)
+        .values(status=PRINT_JOB_FAILED, error=NO_RESULT_ERROR, finished_at=now)
     )
     db.commit()
 
@@ -156,14 +197,42 @@ def create_job(
     center_id: int | None,
     copies: int,
     user_id: int | None,
+    agent_id: int | None,
     now: datetime,
 ) -> PrintJob:
-    """Ставит документ в очередь. Если агента нет в сети, задание не создается: документ откроется вручную."""
+    """Ставит документ в очередь агента этого компьютера.
+
+    Без выбранного агента, с чужим, отозванным, не отвечающим или зависшим на прошлом документе
+    агентом задание не создается (409): программа откроет документ для ручной печати и скажет почему.
+    """
     if not 1 <= copies <= MAX_COPIES:
         raise PrintQueueError(422, f"Количество копий от 1 до {MAX_COPIES}")
-    expire_stale_claims(db, now)
-    if not has_online_agent(db, center_id, now):
-        raise PrintQueueError(409, "Печатный агент не в сети")
+    if agent_id is None:
+        raise PrintQueueError(409, "На этом компьютере не выбран печатный агент")
+    agent = db.get(PrintAgent, agent_id)
+    if agent is None or agent.revoked_at is not None:
+        raise PrintQueueError(409, "Печатный агент этого компьютера удален или отозван, выберите другой")
+    if agent.center_id is not None and center_id is not None and agent.center_id != center_id:
+        raise PrintQueueError(409, "Печатный агент этого компьютера печатает документы другого медцентра")
+    expire_stale_jobs(db, now)
+    if not agent_is_online(agent, now):
+        raise PrintQueueError(409, "Печатный агент этого компьютера не в сети")
+    stuck_file_name = db.execute(
+        select(PrintJob.file_name)
+        .where(
+            PrintJob.agent_id == agent.id,
+            PrintJob.status == PRINT_JOB_PRINTING,
+            PrintJob.claimed_at < now - PRINTING_STUCK_AFTER,
+        )
+        .order_by(PrintJob.id)
+        .limit(1)
+    ).scalar_one_or_none()
+    if stuck_file_name is not None:
+        raise PrintQueueError(
+            409,
+            f"Печатный агент этого компьютера не подтвердил печать документа «{stuck_file_name}»: "
+            "проверьте принтер и очередь печати Windows",
+        )
     job = PrintJob(
         generated_document_id=document.id,
         file_name=document.file_name,
@@ -171,6 +240,7 @@ def create_job(
         copies=copies,
         status=PRINT_JOB_QUEUED,
         requested_by_user_id=user_id,
+        agent_id=agent.id,
         created_at=now,
     )
     db.add(job)
@@ -180,12 +250,14 @@ def create_job(
 
 
 def claim_next_job(db: Session, agent: PrintAgent, now: datetime) -> PrintJob | None:
-    """Отдает агенту самое раннее задание его центра. Двойная выдача исключена условным UPDATE."""
+    """Отдает агенту самое раннее свежее задание его компьютера. Двойная выдача исключена условным UPDATE."""
     touch_agent(db, agent, now)
-    expire_stale_claims(db, now)
-    conditions = [PrintJob.status == PRINT_JOB_QUEUED]
-    if agent.center_id is not None:
-        conditions.append(or_(PrintJob.center_id.is_(None), PrintJob.center_id == agent.center_id))
+    expire_stale_jobs(db, now)
+    conditions = [
+        PrintJob.status == PRINT_JOB_QUEUED,
+        PrintJob.agent_id == agent.id,
+        PrintJob.created_at >= now - QUEUE_TIMEOUT,
+    ]
     for _ in range(_CLAIM_ATTEMPTS):
         job_id = db.execute(select(PrintJob.id).where(*conditions).order_by(PrintJob.id).limit(1)).scalar_one_or_none()
         if job_id is None:
@@ -193,13 +265,34 @@ def claim_next_job(db: Session, agent: PrintAgent, now: datetime) -> PrintJob | 
         claimed = db.execute(
             update(PrintJob)
             .where(PrintJob.id == job_id, PrintJob.status == PRINT_JOB_QUEUED)
-            .values(status=PRINT_JOB_CLAIMED, agent_id=agent.id, claimed_at=now)
+            .values(status=PRINT_JOB_CLAIMED, claimed_at=now)
         ).rowcount
         if claimed == 1:
             db.commit()
             return db.get(PrintJob, job_id)
         db.rollback()
     return None
+
+
+def begin_job_printing(db: Session, job_id: int, now: datetime) -> None:
+    """Агент скачивает файл задания: с этой минуты документ уходит на принтер.
+
+    Файл отдается один раз и только взятому, не снятому и свежему заданию. Отмененное,
+    просроченное или уже скачанное задание получает 410, и агент, даже старый, его не печатает.
+    """
+    expire_stale_jobs(db, now)
+    started = db.execute(
+        update(PrintJob)
+        .where(
+            PrintJob.id == job_id,
+            PrintJob.status == PRINT_JOB_CLAIMED,
+            PrintJob.claimed_at >= now - FILE_TIMEOUT,
+        )
+        .values(status=PRINT_JOB_PRINTING)
+    ).rowcount
+    db.commit()
+    if started != 1:
+        raise PrintQueueError(410, "Задание печати отменено или устарело: файл не выдан")
 
 
 def fail_claimed_job(db: Session, job: PrintJob, error: str, now: datetime) -> None:
@@ -222,10 +315,11 @@ def report_job_result(
     if job is None or job.agent_id != agent.id:
         raise PrintQueueError(404, "Задание печати не найдено")
     touch_agent(db, agent, now)
-    if job.status in (PRINT_JOB_DONE, PRINT_JOB_FAILED):
-        # Повторный отчет того же агента (например, после обрыва сети) ничего не меняет.
+    if job.status in (PRINT_JOB_DONE, PRINT_JOB_FAILED, PRINT_JOB_CANCELLED):
+        # Повторный отчет того же агента (например, после обрыва сети) и отчет о снятом задании,
+        # файл которого агенту не отдали, ничего не меняют.
         return job
-    if job.status != PRINT_JOB_CLAIMED:
+    if job.status not in (PRINT_JOB_CLAIMED, PRINT_JOB_PRINTING):
         raise PrintQueueError(409, "Задание уже не в работе")
     job.status = PRINT_JOB_DONE if ok else PRINT_JOB_FAILED
     job.error = None if ok else ((error or "").strip()[:MAX_ERROR_LENGTH] or "Печать не удалась")
@@ -235,21 +329,25 @@ def report_job_result(
 
 
 def get_job(db: Session, job_id: int, now: datetime) -> PrintJob | None:
-    expire_stale_claims(db, now)
+    expire_stale_jobs(db, now)
     return db.get(PrintJob, job_id)
 
 
 def cancel_job(db: Session, job: PrintJob, now: datetime) -> PrintJob:
-    """Отменяет задание, пока агент его не взял. Условный UPDATE не дает отменить уже взятое."""
-    if job.status == PRINT_JOB_CANCELLED:
+    """Снимает задание, пока агент не скачал его файл: после этого агент файл уже не получит.
+
+    Завершенное задание возвращается как есть: по его статусу программа решает, что делать.
+    Задание, файл которого агент уже скачал, отменить нельзя (409): документ ушел на принтер.
+    """
+    if job.status in (PRINT_JOB_CANCELLED, PRINT_JOB_DONE, PRINT_JOB_FAILED):
         return job
     cancelled = db.execute(
         update(PrintJob)
-        .where(PrintJob.id == job.id, PrintJob.status == PRINT_JOB_QUEUED)
+        .where(PrintJob.id == job.id, PrintJob.status.in_((PRINT_JOB_QUEUED, PRINT_JOB_CLAIMED)))
         .values(status=PRINT_JOB_CANCELLED, finished_at=now)
     ).rowcount
     db.commit()
     db.refresh(job)
-    if cancelled != 1:
-        raise PrintQueueError(409, "Агент уже взял задание, отменить его нельзя")
+    if cancelled != 1 and job.status not in (PRINT_JOB_CANCELLED, PRINT_JOB_DONE, PRINT_JOB_FAILED):
+        raise PrintQueueError(409, "Агент уже получил файл: документ ушел на принтер, отменить нельзя")
     return job
