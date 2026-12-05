@@ -3,7 +3,7 @@
 Запись идет с entity_type «staff_schedule» и id сотрудника, а в payload — что было и что стало.
 Запись появляется, только если правка что-то поменяла: повторное сохранение того же дня, того же
 отпуска или той же ставки в журнал не попадает, и отказ в правке (ошибка проверки) тоже ничего
-не пишет. «Назначить первую смену» — отдельное действие админа, оно пишется каждый раз.
+не пишет. «Установить смену» — отдельное действие админа, оно пишется каждый раз.
 График у каждого медцентра свой: запись несет медцентр, которого касается правка.
 Читать журнал может только админ (см. test_admin_only_access).
 """
@@ -326,6 +326,38 @@ class ScheduleAuditTests(unittest.TestCase):
             self.assertGreater(first.payload_json["created"], 0)
             self.assertEqual(second.payload_json["anchor_before"], "2026-11-03")
             self.assertEqual(second.payload_json["work_date"], "2026-11-10")
+
+    def test_set_shift_is_logged_with_the_marked_day_and_its_place_in_the_cycle(self):
+        with self.Session() as db, mock.patch("app.services.work_schedule.local_today", return_value=date(2026, 12, 4)):
+            # 2/2: 2 декабря — «2-я смена», значит первая смена цикла — 1 декабря.
+            schedule_routes.start_first_shift(
+                user_id=self.boris_id,
+                payload=WorkScheduleFirstShift(work_date=date(2026, 12, 2), cycle_day=2),
+                background_tasks=BackgroundTasks(),
+                center_id=self.center_id,
+                admin=self._admin(db),
+                db=db,
+            )
+            (entry,) = self._entries(db, "first_shift")
+            self.assertEqual(entry.payload_json["work_date"], "2026-12-01", "первая смена цикла — как в прежних записях")
+            self.assertEqual(entry.payload_json["marked_date"], "2026-12-02")
+            self.assertEqual(entry.payload_json["cycle_day"], 2)
+            self.assertEqual(entry.payload_json["pattern"], "2/2")
+            self.assertGreater(entry.payload_json["created"], 0)
+
+            # Номер дня вне цикла: ни правки, ни записи в журнале.
+            with self.assertRaises(HTTPException):
+                schedule_routes.start_first_shift(
+                    user_id=self.boris_id,
+                    payload=WorkScheduleFirstShift(work_date=date(2026, 12, 9), cycle_day=5),
+                    background_tasks=BackgroundTasks(),
+                    center_id=self.center_id,
+                    admin=self._admin(db),
+                    db=db,
+                )
+            db.rollback()
+            self.assertEqual(len(self._entries(db, "first_shift")), 1)
+            self.assertEqual(self._boris_schedule(db).schedule_anchor_date, date(2026, 12, 1))
 
     def test_fact_is_logged_only_for_days_whose_fact_changed(self):
         with self.Session() as db:

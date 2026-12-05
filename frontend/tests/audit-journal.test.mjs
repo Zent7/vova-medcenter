@@ -84,6 +84,27 @@ test("каждое действие описывается по-русски и�
     describe("first_shift", { work_date: "2026-11-03", anchor_before: "2026-11-01", created: 12 }),
     "03.11.2026, было 01.11.2026, создано смен: 12",
   );
+  // «Установить смену»: первая смена цикла и отмеченный день с его номером в цикле.
+  assert.equal(
+    describe("first_shift", {
+      work_date: "2026-11-30",
+      marked_date: "2026-12-02",
+      cycle_day: 3,
+      pattern: "5/2",
+      anchor_before: "2026-12-05",
+      created: 22,
+    }),
+    "30.11.2026 (02.12.2026 — 3-я смена), было 05.12.2026, создано смен: 22",
+  );
+  assert.equal(
+    describe("first_shift", { work_date: "2026-11-30", marked_date: "2026-12-05", cycle_day: 6, pattern: "5/2", created: 21 }),
+    "30.11.2026 (05.12.2026 — 1-й выходной), создано смен: 21",
+  );
+  assert.equal(
+    describe("first_shift", { work_date: "2026-12-07", marked_date: "2026-12-07", cycle_day: 1, pattern: "5/2", created: 19 }),
+    "07.12.2026, создано смен: 19",
+    "первая смена — без отметки",
+  );
   assert.equal(describe("month_generate", { year: 2026, month: 11, created: 27 }), "за 11.2026, создано смен: 27");
   assert.equal(
     describe("facts_update", { items: [{ date: "2026-11-04", before: null, after: "09:00-21:00" }] }),

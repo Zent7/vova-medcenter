@@ -15,6 +15,7 @@ from unittest import mock
 
 from fastapi import BackgroundTasks, HTTPException
 from fastapi.routing import APIRoute
+from pydantic import ValidationError
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
@@ -333,6 +334,137 @@ class MonthGenerationTests(WorkScheduleTests):
                     db=db,
                 )
             self.assertEqual(caught.exception.status_code, 409)
+
+
+class SetShiftTests(WorkScheduleTests):
+    """«Установить смену»: любой день открытого месяца — N-я смена или выходной цикла, цикл считается от него."""
+
+    def _five_two(self, db, anchor):
+        schedule = self._schedule(db, "anna", "center-a")
+        schedule.schedule_pattern = "5/2"
+        schedule.schedule_anchor_date = anchor
+        return schedule
+
+    def test_cycle_days_are_shifts_then_days_off(self):
+        self.assertEqual(
+            [service.cycle_day_label("5/2", day) for day in range(1, 8)],
+            ["1-я смена", "2-я смена", "3-я смена", "4-я смена", "5-я смена", "1-й выходной", "2-й выходной"],
+        )
+        self.assertEqual(service.cycle_day_label("6/1", 7), "выходной", "один выходной в цикле — без номера")
+        self.assertEqual(service.cycle_day_label("2/2", 4), "2-й выходной")
+        self.assertEqual(service.cycle_anchor(date(2026, 12, 1), 2), date(2026, 11, 30))
+
+    def test_cycle_day_must_be_a_day_of_the_pattern(self):
+        service.check_cycle_day("5/2", 7)
+        service.check_cycle_day("4/4", 8)
+        for pattern, day in (("5/2", 8), ("2/2", 5), ("6/1", 0)):
+            with self.subTest(pattern=pattern, day=day), self.assertRaises(HTTPException) as caught:
+                service.check_cycle_day(pattern, day)
+            self.assertEqual(caught.exception.status_code, 400)
+        self.assertEqual(WorkScheduleFirstShift(work_date=date(2026, 12, 1)).cycle_day, 1, "без номера — первая смена")
+        with self.assertRaises(ValidationError):
+            WorkScheduleFirstShift(work_date=date(2026, 12, 1), cycle_day=0)
+
+    def test_third_shift_on_wednesday_the_first_puts_five_two_on_weekdays(self):
+        # 1 сентября 2027 — среда, сотрудник 5/2 работает с понедельника по пятницу. Сентябрь правят заранее,
+        # в августе: на 1-е ставят «3-я смена», и весь сентябрь идет пн–пт, прошлый месяц открывать не нужно.
+        with self.Session() as db:
+            anna = self._user(db, "anna")
+            center = self._center(db, "center-a")
+            schedule = self._five_two(db, date(2027, 8, 1))  # воскресенье: цикл сбит, смены вс–чт
+            for month in (8, 9):
+                service.generate_month(db, center, 2027, month)
+            db.commit()
+            august = self._month_days(db, "anna", "center-a", 2027, 8)
+
+            created = service.restart_pattern(db, anna, schedule, date(2027, 9, 1), cycle_day=3, today=date(2027, 8, 20))
+            db.commit()
+
+            # Цикл идет от понедельника 30 августа; сам август — текущий месяц — не меняется.
+            self.assertEqual(self._schedule(db, "anna", "center-a").schedule_anchor_date, date(2027, 8, 30))
+            self.assertEqual(self._month_days(db, "anna", "center-a", 2027, 8), august)
+            september = self._month_days(db, "anna", "center-a", 2027, 9)
+            weekdays = [day for day in range(1, 31) if date(2027, 9, day).weekday() < 5]
+            self.assertEqual(sorted(september), weekdays, "смены только в будни")
+            self.assertEqual([september[day] for day in (1, 2, 3)], [("shift", 3), ("shift", 4), ("shift", 5)])
+            self.assertEqual(september[6], ("shift", 1), "понедельник — снова первая смена")
+            self.assertEqual(created, len(weekdays))
+
+    def test_day_off_on_saturday_moves_the_weekend_and_keeps_the_days_before(self):
+        # График сохранили в субботу 5 декабря без первой смены — цикл 5/2 пошел с субботы (смены сб–ср).
+        # Субботу отмечают «1-й выходной»: с нее выходные встают на сб–вс, а дни до нее не трогаются.
+        with self.Session() as db:
+            anna = self._user(db, "anna")
+            center = self._center(db, "center-a")
+            schedule = self._five_two(db, date(2026, 12, 5))
+            service.generate_month(db, center, 2026, 12)
+            service.put_day(db, anna, center.id, date(2026, 12, 3), "shift", time(9), time(18))
+            db.commit()
+            self.assertEqual(self._month_days(db, "anna", "center-a", 2026, 12)[5], ("shift", 1))
+
+            service.restart_pattern(db, anna, schedule, date(2026, 12, 5), cycle_day=6, today=date(2026, 12, 5))
+            db.commit()
+
+            self.assertEqual(self._schedule(db, "anna", "center-a").schedule_anchor_date, date(2026, 11, 30))
+            december = self._month_days(db, "anna", "center-a", 2026, 12)
+            self.assertNotIn(5, december)
+            self.assertNotIn(6, december)
+            self.assertEqual([december[day] for day in range(7, 12)], [("shift", number) for number in range(1, 6)])
+            self.assertEqual(december[3], ("shift", None), "ручная смена до отмеченного дня остается")
+            self.assertNotIn(1, december, "дни до отмеченного не заполняются задним числом")
+
+    def test_days_between_the_cycle_start_and_the_marked_day_keep_their_state(self):
+        with self.Session() as db:
+            anna = self._user(db, "anna")
+            center = self._center(db, "center-a")
+            service.generate_month(db, center, 2026, 12)  # 4/4 от 1 ноября: 14 декабря смена 4, 15-го отдых
+            schedule = self._five_two(db, date(2026, 11, 1))
+            db.commit()
+
+            service.restart_pattern(db, anna, schedule, date(2026, 12, 16), cycle_day=3, today=date(2026, 12, 5))
+            db.commit()
+
+            december = self._month_days(db, "anna", "center-a", 2026, 12)
+            self.assertEqual(self._schedule(db, "anna", "center-a").schedule_anchor_date, date(2026, 12, 14))
+            self.assertEqual(december[14], ("shift", 4), "день до отмеченного остается как был")
+            self.assertNotIn(15, december)
+            self.assertEqual([december[day] for day in (16, 17, 18)], [("shift", 3), ("shift", 4), ("shift", 5)])
+            self.assertNotIn(19, december)
+            self.assertEqual(december[21], ("shift", 1))
+
+    def test_set_shift_route_takes_the_cycle_day(self):
+        with self.Session() as db, mock.patch.object(service, "local_today", return_value=date(2026, 12, 4)):
+            self._five_two(db, None)
+            db.commit()
+            result = routes.start_first_shift(
+                user_id=self._user(db, "anna").id,
+                payload=WorkScheduleFirstShift(work_date=date(2026, 12, 2), cycle_day=3),
+                background_tasks=BackgroundTasks(),
+                center_id=self._center(db, "center-a").id,
+                admin=self._user(db, "admin"),
+                db=db,
+            )
+            self.assertEqual(self._schedule(db, "anna", "center-a").schedule_anchor_date, date(2026, 11, 30))
+            december = self._month_days(db, "anna", "center-a", 2026, 12)
+            self.assertNotIn(1, december, "1 декабря — раньше отмеченного дня, его не трогают")
+            self.assertEqual([december[day] for day in (2, 3, 4)], [("shift", 3), ("shift", 4), ("shift", 5)])
+            self.assertEqual(december[7], ("shift", 1))
+            self.assertEqual(result.changed, sum(kind == "shift" for kind, _ in december.values()))
+
+    def test_set_shift_route_refuses_a_day_outside_the_cycle(self):
+        with self.Session() as db:
+            with self.assertRaises(HTTPException) as caught:
+                routes.start_first_shift(
+                    user_id=self._user(db, "anna").id,
+                    payload=WorkScheduleFirstShift(work_date=date(2026, 11, 10), cycle_day=9),
+                    background_tasks=BackgroundTasks(),
+                    center_id=self._center(db, "center-a").id,
+                    admin=self._user(db, "admin"),
+                    db=db,
+                )
+            self.assertEqual(caught.exception.status_code, 400)
+            self.assertIn("4/4", caught.exception.detail)
+            self.assertEqual(self._schedule(db, "anna", "center-a").schedule_anchor_date, date(2026, 11, 1))
 
 
 class DayEditingTests(WorkScheduleTests):

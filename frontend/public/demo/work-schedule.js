@@ -8,12 +8,17 @@
 // Таблицу видят админ и сотрудник; правят график, ставки и суммы — только админ. Сотрудник
 // смотрит статистику только по своим часам, без ставки и сумм.
 // Каждый запрос называет медцентр (center_id): сотрудник с двумя медцентрами стоит в таблице каждого.
+// Правка и «Создать график» — в открытом месяце, если он текущий или будущий; прошлые месяцы закрыты.
 
 const WS_WEEKDAYS = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
+const WS_WEEKDAY_NAMES = ["воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"];
+// Дни недели с понедельника: колонки календаря в окне «Установить смену» и сводка «смены пн–пт».
+const WS_WEEK_ORDER = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"];
 const WS_MONTH_NAMES = [
   "январь", "февраль", "март", "апрель", "май", "июнь",
   "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь",
 ];
+const WS_MONTH_SHORT = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
 const WS_KIND_CODES = { dayoff: "Отг", sick: "Бол", vacation: "Отп" };
 const WS_KIND_LABELS = { shift: "Смена", dayoff: "Отгул", sick: "Больничный", vacation: "Отпуск" };
 const WS_MAX_ABSENCE_DAYS = 366;
@@ -59,12 +64,21 @@ function wsMonthTitle(year, month) {
   return `${WS_MONTH_NAMES[month - 1]} ${year}`;
 }
 
-// «Создать график» заполняет месяц, который открыт, если он позже текущего; иначе — следующий.
-function wsResolveCreateTarget(today, displayed) {
-  const current = today.year * 12 + today.month;
-  const shown = displayed.year * 12 + displayed.month;
-  if (shown > current) return { year: displayed.year, month: displayed.month };
-  return wsShiftMonth(today.year, today.month, 1);
+// Месяц раньше текущего закрыт: в нем только смотрят, правки и «Создать график» — в текущем и будущих.
+function wsIsPastMonth(year, month, today = wsToday()) {
+  return year * 12 + month < today.year * 12 + today.month;
+}
+
+// Сообщение после «Создать график»: месяц тот, что открыт; кому не задан цикл — подсказка, где его задать.
+function wsCreateResultText(result, target, centerName) {
+  const where = `График${centerName ? ` ${centerName}` : ""} на ${wsMonthTitle(target.year, target.month)}`;
+  const created = Number(result?.created) || 0;
+  const main = created ? `${where} создан: смен ${created}.` : `${where}: новых смен нет, заполненные дни не меняются.`;
+  const missing = Array.isArray(result?.users_without_start) ? result.users_without_start : [];
+  const notes = missing.length
+    ? ` Цикл не задан: ${missing.join(", ")}. Выберите сотрудника и нажмите «Установить смену».`
+    : "";
+  return `${main}${notes}`;
 }
 
 function wsTime(value) {
@@ -109,31 +123,124 @@ function wsAbsenceRequest(values) {
   return { body: { kind: values.kind, date_from: from, date_to: to } };
 }
 
-// Первая смена: день кликом по клетке открытого месяца или датой в баннере. Дата может стоять и в прошлом
-// месяце: месяц начинается посреди цикла (5/2 с понедельника, а 1-е — вторник), и цикл начинают с понедельника
-// прошлого месяца. Прошлый месяц при этом не меняется: сервер пересчитывает смены с 1-го числа открытого.
-function wsFirstShiftRange(year, month) {
-  const previous = wsShiftMonth(year, month, -1);
-  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  return { min: wsDateKey(previous.year, previous.month, 1), max: wsDateKey(year, month, lastDay) };
+// «Установить смену»: админ нажимает на любой день открытого месяца и выбирает, какой это день цикла —
+// «3-я смена» или «1-й выходной». Цикл считается от этого дня, прошлый месяц открывать не нужно: если 1-е —
+// среда, а сотрудник 5/2 работает с понедельника, на 1-е ставят «3-я смена». Сервер пересчитывает авто-смены
+// с отмеченного дня; дни раньше него, отгулы, больничные, отпуска и ручные смены остаются.
+
+// Шаблон «5/2» -> { work: 5, rest: 2, length: 7 }: сначала смены подряд, потом выходные. Без шаблона — null.
+function wsCycleParts(pattern) {
+  const match = /^(\d+)\/(\d+)$/.exec(String(pattern || "").trim());
+  if (!match) return null;
+  const work = Number(match[1]);
+  const rest = Number(match[2]);
+  if (work < 1) return null;
+  return { work, rest, length: work + rest };
 }
 
-function wsFirstShiftDateRequest(value, range) {
-  const dateKey = String(value || "").trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return { error: "Укажите дату первой смены." };
-  if (dateKey < range.min || dateKey > range.max) {
-    return { error: `Первую смену можно поставить с ${wsFormatDateLabel(range.min)} по ${wsFormatDateLabel(range.max)}.` };
-  }
-  return { dateKey };
+// День цикла словами, как на сервере (cycle_day_label): «3-я смена», «1-й выходной»; один выходной — «выходной».
+function wsCycleDayLabel(pattern, cycleDay) {
+  const parts = wsCycleParts(pattern);
+  const day = Number(cycleDay) || 1;
+  if (!parts || day <= parts.work) return `${day}-я смена`;
+  if (parts.rest === 1) return "выходной";
+  return `${day - parts.work}-й выходной`;
 }
 
-function wsFirstShiftConfirmText(fullName, dateKey, monthStart) {
-  const kept = "Отгулы, больничные, отпуска и ручные смены останутся.";
-  const question = `Начать график ${fullName} с ${wsFormatDateLabel(dateKey)}?`;
-  if (dateKey < monthStart) {
-    return `${question}\n\nЦикл считается от этого дня. Прошлый месяц не меняется: смены по графику пересчитаются с ${wsFormatDateLabel(monthStart)}. ${kept}`;
+// Варианты окна по порядку цикла: смены 1..work, затем выходные 1..rest (value — день цикла для сервера).
+function wsCycleOptions(pattern) {
+  const parts = wsCycleParts(pattern);
+  if (!parts) return [];
+  return Array.from({ length: parts.length }, (_, index) => {
+    const value = index + 1;
+    const shift = value <= parts.work;
+    return {
+      value,
+      kind: shift ? "shift" : "rest",
+      number: shift ? value : value - parts.work,
+      label: wsCycleDayLabel(pattern, value),
+    };
+  });
+}
+
+function wsAddDays(dateKey, offset) {
+  const [year, month, day] = String(dateKey).split("-").map(Number);
+  const shifted = new Date(Date.UTC(year, month - 1, day + offset));
+  return wsDateKey(shifted.getUTCFullYear(), shifted.getUTCMonth() + 1, shifted.getUTCDate());
+}
+
+function wsDaysBetween(fromKey, toKey) {
+  return Math.round((Date.parse(`${toKey}T00:00:00Z`) - Date.parse(`${fromKey}T00:00:00Z`)) / 86400000);
+}
+
+// День недели по дате «ГГГГ-ММ-ДД»: 0 — воскресенье.
+function wsWeekdayOf(dateKey) {
+  const [year, month, day] = String(dateKey).split("-").map(Number);
+  return wsWeekday(year, month, day);
+}
+
+// Первая смена цикла, если день dateKey — cycleDay-й день цикла (как cycle_anchor на сервере).
+function wsCycleAnchor(dateKey, cycleDay) {
+  return wsAddDays(dateKey, 1 - (Number(cycleDay) || 1));
+}
+
+// Тело запроса «Установить смену» или ошибка: день цикла должен быть в шаблоне.
+function wsCycleRequest(pattern, dateKey, cycleDay) {
+  const parts = wsCycleParts(pattern);
+  if (!parts) return { error: "У сотрудника не задан график: задайте его в разделе «Сотрудники»." };
+  const day = Number(cycleDay);
+  if (!Number.isInteger(day) || day < 1 || day > parts.length) {
+    return { error: "Выберите, какая это смена или выходной по графику." };
   }
-  return `${question}\n\nАвто-смены с этого дня пересчитаются заново. ${kept}`;
+  return { body: { work_date: dateKey, cycle_day: day } };
+}
+
+// Календарь окна: две недели с понедельника недели отмеченного дня, как они пойдут после «Сохранить».
+// Дни раньше отмеченного не меняются; ручные записи (kept: дата -> день таблицы) остаются как есть.
+function wsCyclePreview(pattern, dateKey, cycleDay, kept = new Map()) {
+  const parts = wsCycleParts(pattern);
+  if (!parts) return [];
+  const start = wsAddDays(dateKey, -((wsWeekdayOf(dateKey) + 6) % 7));
+  const weeks = [];
+  for (let week = 0; week < 2; week += 1) {
+    const cells = [];
+    for (let index = 0; index < 7; index += 1) {
+      const key = wsAddDays(start, week * 7 + index);
+      const [year, month, day] = key.split("-").map(Number);
+      const offset = wsDaysBetween(dateKey, key);
+      const cell = { dateKey: key, day, month, weekend: index > 4, marked: offset === 0 };
+      const entry = kept.get(key);
+      if (offset < 0) {
+        cells.push({ ...cell, state: "before" });
+      } else if (entry) {
+        cells.push({ ...cell, state: "kept", kind: entry.kind, entry });
+      } else {
+        const position = ((Number(cycleDay) - 1 + offset) % parts.length) + 1;
+        cells.push(position <= parts.work ? { ...cell, state: "shift", shiftNo: position } : { ...cell, state: "rest" });
+      }
+    }
+    weeks.push(cells);
+  }
+  return weeks;
+}
+
+// Цикл в 7 дней (5/2, 6/1) каждую неделю ложится на те же дни: «смены пн–пт, выходные сб–вс». Иначе — пусто.
+function wsCycleWeekSummary(pattern, dateKey, cycleDay) {
+  const parts = wsCycleParts(pattern);
+  if (!parts || parts.length !== 7 || !parts.rest) return "";
+  const startDay = (wsWeekdayOf(dateKey) + 6) % 7;
+  const isShift = WS_WEEK_ORDER.map((_, weekday) => {
+    const offset = (weekday - startDay + 7) % 7;
+    return ((Number(cycleDay) - 1 + offset) % 7) + 1 <= parts.work;
+  });
+  // Смены цикла идут подряд, выходные тоже: по кругу недели каждая группа — один отрезок.
+  const span = (flag) => {
+    const first = isShift.findIndex((value, index) => value === flag && isShift[(index + 6) % 7] !== flag);
+    const count = isShift.filter((value) => value === flag).length;
+    const last = (first + count - 1) % 7;
+    return count === 1 ? WS_WEEK_ORDER[first] : `${WS_WEEK_ORDER[first]}–${WS_WEEK_ORDER[last]}`;
+  };
+  return `Каждую неделю: смены ${span(true)}, ${parts.rest === 1 ? "выходной" : "выходные"} ${span(false)}.`;
 }
 
 // Факт: в каждой строке либо оба времени, либо ни одного (тогда факт идет из отметок «На работу»).
@@ -236,7 +343,8 @@ function wsInitialState() {
     error: "",
     requestId: 0,
     selectedUserId: null,
-    firstShiftUserId: null,
+    // Сотрудник, которому ставят смену цикла («Установить смену»): следующий клик по его дню открывает окно.
+    cycleUserId: null,
     stats: null,
     statsKey: "",
     statsOpen: false,
@@ -294,11 +402,11 @@ function wsStatsListing() {
   return wsState.statsOpen && wsState.statsView === "list";
 }
 
-// Правка дней — админ в режиме «Редактировать» и только в текущем месяце.
+// Правка дней — админ в режиме «Редактировать», в текущем и будущих месяцах: следующий месяц готовят заранее.
+// Прошлые месяцы закрыты.
 function wsCanEdit() {
   if (!wsIsAdmin() || wsState.mode !== "edit") return false;
-  const today = wsToday();
-  return wsState.year === today.year && wsState.month === today.month;
+  return !wsIsPastMonth(wsState.year, wsState.month);
 }
 
 // Выход из программы: новый номер запроса отбрасывает ответы, которые еще летят от прошлого сеанса.
@@ -433,15 +541,15 @@ function wsRenderLegend() {
 function wsRenderSelection(row) {
   if (!row) return "";
   const canEdit = wsCanEdit();
-  const hasPattern = Boolean(row.pattern);
-  const firstShiftHint = hasPattern
-    ? "Выбрать день, с которого начинается график"
-    : "У сотрудника не задан график: задайте его в разделе «Сотрудник»";
+  const hasPattern = Boolean(wsCycleParts(row.pattern));
+  const cycleHint = hasPattern
+    ? `Нажмите на день и выберите, какая это смена по графику ${row.pattern}: график пойдет от этого дня`
+    : "У сотрудника не задан график: задайте его в разделе «Сотрудники»";
   return `
     <div class="ws__selection" data-ws-selection="${wsEscape(row.user_id)}">
       <span class="ws__selection-name">Выбран: <b>${wsEscape(row.full_name)}</b></span>
       ${canEdit
-        ? `<button class="ghost-button" type="button" data-ws-first-shift-start="${wsEscape(row.user_id)}" ${hasPattern ? "" : "disabled"} title="${wsEscape(firstShiftHint)}">Назначить первую смену</button>
+        ? `<button class="ghost-button" type="button" data-ws-cycle-start="${wsEscape(row.user_id)}" ${hasPattern ? "" : "disabled"} title="${wsEscape(cycleHint)}">Установить смену</button>
            <button class="ghost-button" type="button" data-ws-absence="vacation" data-ws-user="${wsEscape(row.user_id)}">Добавить отпуск</button>
            <button class="ghost-button" type="button" data-ws-absence="sick" data-ws-user="${wsEscape(row.user_id)}">Больничный</button>`
         : ""}
@@ -450,21 +558,14 @@ function wsRenderSelection(row) {
     </div>`;
 }
 
-// Баннер выбора первой смены: клик по дню таблицы или дата, в том числе в прошлом месяце.
+// Баннер «Установить смену»: следующий клик по дню строки сотрудника открывает окно выбора дня цикла.
 function wsRenderBanner() {
-  const row = wsFindRow(wsState.firstShiftUserId);
+  const row = wsFindRow(wsState.cycleUserId);
   if (!row) return "";
-  const range = wsFirstShiftRange(wsState.year, wsState.month);
   return `
     <div class="ws__banner" role="status">
-      <span>Нажмите на день, с которого начинается график: <b>${wsEscape(row.full_name)}</b>.</span>
-      <form class="ws__banner-date" data-ws-first-shift-form novalidate>
-        <label>Цикл начался в прошлом месяце? Дата первой смены
-          <input type="date" name="first_shift" min="${range.min}" max="${range.max}" />
-        </label>
-        <button class="primary-button" type="submit">Начать с этой даты</button>
-      </form>
-      <button class="ghost-button" type="button" data-ws-first-shift-cancel>Отмена</button>
+      <span>Нажмите на любой день в строке <b>${wsEscape(row.full_name)}</b> и выберите, какая это смена по графику ${wsEscape(row.pattern)}: график пойдет от этого дня.</span>
+      <button class="ghost-button" type="button" data-ws-cycle-cancel>Отмена</button>
     </div>`;
 }
 
@@ -475,9 +576,14 @@ function wsRenderFooter(grid) {
   // «Списки» переключают статистику между графиком и таблицей отметок; из таблицы кнопка возвращает график.
   const listButton = `<button class="ghost-button" type="button" data-ws-list-toggle>${wsStatsListing() ? "График" : "Списки"}</button>`;
   const reportButton = `<button class="ghost-button" type="button" data-ws-report>Сформировать месяц</button>`;
+  // «Создать график» заполняет месяц, который открыт; в прошлом месяце кнопка выключена.
+  const past = wsIsPastMonth(grid.year, grid.month);
+  const createTitle = past
+    ? "Прошлый месяц закрыт: график создается на текущий или будущий месяц"
+    : `Заполнить ${wsMonthTitle(grid.year, grid.month)} сменами по графикам сотрудников. Заполненные дни не меняются.`;
   const tools = admin
     ? `<div class="ws__tools">
-         <button class="primary-button" type="button" data-ws-create ${wsState.busy ? "disabled" : ""}>Создать график</button>
+         <button class="primary-button" type="button" data-ws-create${wsState.busy || wsState.loading || past ? " disabled" : ""} title="${wsEscape(createTitle)}">Создать график на ${wsEscape(WS_MONTH_NAMES[grid.month - 1])}</button>
          <button class="ghost-button" type="button" data-ws-edit-toggle>${editing ? "Закрыть редактирование" : "Редактировать"}</button>
          ${statsButton}
          ${listButton}
@@ -633,11 +739,13 @@ function renderWorkScheduleContent() {
     body = `${tabs}${note}${message}`;
   } else {
     const selectedRow = admin ? wsFindRow(wsState.selectedUserId) : null;
+    const closed = admin && wsIsPastMonth(grid.year, grid.month);
     body = `
       ${tabs}
       ${wsRenderLegend()}
       ${wsState.error ? `<div class="note employee-note employee-note--error">${wsEscape(wsState.error)}</div>` : ""}
-      ${editing ? `<div class="ws__hint">Нажмите на день, чтобы задать смену, отгул, больничный или отпуск. Нажмите на имя, чтобы выбрать сотрудника.</div>` : ""}
+      ${editing ? `<div class="ws__hint">Нажмите на день, чтобы задать смену, отгул, больничный или отпуск. Нажмите на имя, чтобы выбрать сотрудника: «Установить смену» задает, с какого дня и какой сменой идет его график.</div>` : ""}
+      ${closed ? `<div class="ws__hint">Прошлый месяц закрыт: смены в нем не меняются. «Редактировать» откроет текущий месяц.</div>` : ""}
       ${wsRenderBanner()}
       ${wsRenderSelection(selectedRow)}
       ${wsRenderTable(grid)}
@@ -673,7 +781,7 @@ async function loadWorkSchedule() {
     wsState.centers = grid.centers || [];
     wsState.centerId = grid.center?.id ?? wsState.centerId;
     if (wsState.selectedUserId && !wsFindRow(wsState.selectedUserId)) wsState.selectedUserId = null;
-    if (wsState.firstShiftUserId && !wsFindRow(wsState.firstShiftUserId)) wsState.firstShiftUserId = null;
+    if (wsState.cycleUserId && !wsFindRow(wsState.cycleUserId)) wsState.cycleUserId = null;
     if (wsStatsReady()) {
       loadWorkStats();
     }
@@ -725,14 +833,13 @@ async function wsSend(path, method, body) {
   }
 }
 
-// Правка дней — только в текущем месяце: при переходе в другой месяц режим правки выключается.
+// Правка — в текущем и будущих месяцах: при переходе в прошлый месяц режим правки выключается.
 function wsSetMonth(year, month) {
-  const today = wsToday();
-  if (year !== today.year || month !== today.month) wsState.mode = "view";
+  if (wsIsPastMonth(year, month)) wsState.mode = "view";
   wsState.year = year;
   wsState.month = month;
   wsState.selectedUserId = null;
-  wsState.firstShiftUserId = null;
+  wsState.cycleUserId = null;
   wsState.statsOpen = false;
   wsState.stats = null;
   wsState.factEditing = false;
@@ -747,7 +854,7 @@ function wsSelectCenter(centerId) {
   wsState.centerId = id;
   wsState.grid = null;
   wsState.selectedUserId = null;
-  wsState.firstShiftUserId = null;
+  wsState.cycleUserId = null;
   wsState.statsOpen = false;
   wsState.stats = null;
   wsState.statsError = "";
@@ -755,29 +862,34 @@ function wsSelectCenter(centerId) {
   loadWorkSchedule();
 }
 
+// «Редактировать» правит открытый месяц, если он текущий или будущий; из прошлого переходит в текущий.
 function wsToggleEdit() {
   if (!wsIsAdmin()) return;
   if (wsState.mode === "edit") {
     wsState.mode = "view";
-    wsState.firstShiftUserId = null;
+    wsState.cycleUserId = null;
     renderApp();
     return;
   }
   const today = wsToday();
   wsState.mode = "edit";
   wsState.selectedUserId = null;
-  wsState.firstShiftUserId = null;
-  if (wsState.year !== today.year || wsState.month !== today.month) {
+  wsState.cycleUserId = null;
+  if (wsIsPastMonth(wsState.year, wsState.month, today)) {
     wsSetMonth(today.year, today.month);
   } else {
     renderApp();
   }
 }
 
+// «Создать график» заполняет открытый месяц (текущий или будущий) и остается в нем: выбор и правка не сбрасываются.
 async function wsCreateSchedule() {
   if (!wsIsAdmin() || wsState.busy) return;
-  const today = wsToday();
-  const target = wsResolveCreateTarget(today, { year: wsState.year, month: wsState.month });
+  const target = { year: wsState.year, month: wsState.month };
+  if (wsIsPastMonth(target.year, target.month)) {
+    showToast("Прошлый месяц закрыт: график создается на текущий или будущий месяц.");
+    return;
+  }
   wsState.busy = true;
   renderApp();
   try {
@@ -785,13 +897,9 @@ async function wsCreateSchedule() {
       method: "POST",
       body: { year: target.year, month: target.month, center_id: wsCenterId() },
     });
-    const missing = result.users_without_start || [];
-    const notes = missing.length
-      ? ` Не назначена первая смена: ${missing.join(", ")}. Выберите сотрудника и нажмите «Назначить первую смену».`
-      : "";
-    const centerName = wsCenterLabel();
-    showToast(`График${centerName ? ` ${centerName}` : ""} на ${wsMonthTitle(target.year, target.month)} создан: смен ${result.created}.${notes}`);
-    wsSetMonth(target.year, target.month);
+    showToast(wsCreateResultText(result, target, wsCenterLabel()));
+    wsState.stats = null;
+    await loadWorkSchedule();
   } catch (error) {
     showToast(humanizeApiError(error, "Не удалось создать график"));
   } finally {
@@ -804,10 +912,9 @@ function wsSelectUser(userId) {
   const id = Number(userId);
   wsState.selectedUserId = Number(wsState.selectedUserId) === id ? null : id;
   wsState.factEditing = false;
-  if (!wsState.selectedUserId) {
-    wsState.statsOpen = false;
-    wsState.firstShiftUserId = null;
-  }
+  if (!wsState.selectedUserId) wsState.statsOpen = false;
+  // Смену цикла ставят выбранному: выбор другого сотрудника или снятие выбора закрывает баннер.
+  if (Number(wsState.cycleUserId) !== Number(wsState.selectedUserId)) wsState.cycleUserId = null;
   wsState.stats = null;
   if (wsState.statsOpen && wsState.selectedUserId) loadWorkStats();
   renderApp();
@@ -852,48 +959,156 @@ async function wsCellClick(userId, dateKey) {
   if (!wsCanEdit()) return;
   const row = wsFindRow(userId);
   if (!row) return;
-  if (wsState.firstShiftUserId) {
-    if (Number(wsState.firstShiftUserId) !== Number(userId)) {
-      const target = wsFindRow(wsState.firstShiftUserId);
+  if (wsState.cycleUserId) {
+    if (Number(wsState.cycleUserId) !== Number(userId)) {
+      const target = wsFindRow(wsState.cycleUserId);
       showToast(`Выберите день в строке: ${target ? target.full_name : row.full_name}.`);
       return;
     }
-    await wsApplyFirstShift(userId, dateKey);
+    openWsCycleModal(userId, dateKey);
     return;
   }
   openWsDayModal(userId, dateKey);
 }
 
-// «Назначить первую смену» с дня dateKey: из клика по клетке или из даты в баннере (она бывает в прошлом месяце).
-async function wsApplyFirstShift(userId, dateKey) {
-  const row = wsFindRow(userId);
-  if (!row || !wsCanEdit()) return;
-  const monthStart = wsDateKey(wsState.year, wsState.month, 1);
-  if (!window.confirm(wsFirstShiftConfirmText(row.full_name, dateKey, monthStart))) return;
-  wsState.firstShiftUserId = null;
-  wsState.busy = true;
-  renderApp();
-  const error = await wsSend(wsWithCenter(`/work-schedule/${encodeURIComponent(userId)}/first-shift`), "POST", { work_date: dateKey });
-  wsState.busy = false;
-  if (error) {
-    showToast(error);
-    renderApp();
-    return;
+// Окно открывается с тем днем цикла, что уже стоит в клетке (смена по графику), иначе — с первой смены.
+function wsCycleInitialDay(row, dateKey) {
+  const day = wsFindDay(row, dateKey);
+  const parts = wsCycleParts(row.pattern);
+  const number = Number(day?.shift_no);
+  if (parts && day && day.kind === "shift" && day.source === "pattern" && number >= 1 && number <= parts.work) {
+    return number;
   }
-  showToast(`График ${row.full_name} начат с ${wsFormatDateLabel(dateKey)}.`);
-  await loadWorkSchedule();
+  return 1;
 }
 
-// Дата первой смены из баннера: проверяем диапазон (прошлый и открытый месяц) и ставим так же, как кликом.
-function wsSubmitFirstShiftDate(form) {
-  const input = form.querySelector('input[name="first_shift"]');
-  const request = wsFirstShiftDateRequest(input?.value, wsFirstShiftRange(wsState.year, wsState.month));
-  if (request.error) {
-    showToast(request.error);
-    input?.focus();
-    return;
+// Клетка календаря окна: число и что в этот день будет после «Сохранить».
+function wsCyclePreviewCell(cell) {
+  const date = cell.day === 1 ? `${cell.day} ${WS_MONTH_SHORT[cell.month - 1]}` : String(cell.day);
+  let mark = "";
+  let note = "не меняется";
+  if (cell.state === "shift") {
+    mark = `смена ${cell.shiftNo}`;
+    note = `${cell.shiftNo}-я смена`;
+  } else if (cell.state === "rest") {
+    mark = "выходной";
+    note = "выходной";
+  } else if (cell.state === "kept") {
+    const manualShift = cell.kind === "shift";
+    mark = manualShift ? "ручная" : WS_KIND_CODES[cell.kind] || "";
+    note = manualShift
+      ? `ручная смена ${wsTime(cell.entry.start_time)}–${wsTime(cell.entry.end_time)} останется`
+      : `${String(WS_KIND_LABELS[cell.kind] || cell.kind).toLowerCase()} останется`;
   }
-  wsApplyFirstShift(wsState.firstShiftUserId, request.dateKey);
+  const classes = ["ws-cycle__day", `is-${cell.state}`];
+  if (cell.weekend) classes.push("is-weekend");
+  if (cell.marked) classes.push("is-marked");
+  return (
+    `<td class="${classes.join(" ")}" title="${wsEscape(`${wsFormatDateLabel(cell.dateKey)}: ${note}`)}">` +
+    `<span class="ws-cycle__date">${wsEscape(date)}</span><span class="ws-cycle__mark">${wsEscape(mark)}</span></td>`
+  );
+}
+
+// Что будет после «Сохранить»: отмеченный день словами, первая смена цикла, неделя для 5/2 и 6/1 и календарь.
+// Ручные записи открытого месяца (отгул, больничный, отпуск, ручная смена) остаются — календарь их так и показывает.
+function wsCyclePreviewHtml(row, dateKey, cycleDay) {
+  const kept = new Map((row.days || []).filter((day) => day.source === "manual").map((day) => [day.work_date, day]));
+  const weeks = wsCyclePreview(row.pattern, dateKey, cycleDay, kept);
+  const anchor = wsCycleAnchor(dateKey, cycleDay);
+  const start = Number(cycleDay) > 1
+    ? ` Первая смена цикла — ${wsFormatDateLabel(anchor)}, ${WS_WEEKDAY_NAMES[wsWeekdayOf(anchor)]}.`
+    : "";
+  const summary = wsCycleWeekSummary(row.pattern, dateKey, cycleDay);
+  const head = WS_WEEK_ORDER.map((name, index) => `<th scope="col"${index > 4 ? ' class="is-weekend"' : ""}>${name}</th>`).join("");
+  const body = weeks.map((cells) => `<tr>${cells.map(wsCyclePreviewCell).join("")}</tr>`).join("");
+  return `
+    <p class="ws-cycle__result"><b>${wsEscape(wsFormatDateLabel(dateKey))} — ${wsEscape(wsCycleDayLabel(row.pattern, cycleDay))}.</b>${wsEscape(start)}</p>
+    ${summary ? `<p class="ws-cycle__summary">${wsEscape(summary)}</p>` : ""}
+    <table class="ws-cycle__calendar" aria-label="Как пойдут дни после сохранения"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+function wsCycleModalHtml(row, dateKey, cycleDay) {
+  const options = wsCycleOptions(row.pattern);
+  const group = (kind, legend) => {
+    const items = options.filter((option) => option.kind === kind);
+    if (!items.length) return "";
+    const buttons = items
+      .map(
+        (option) =>
+          `<label class="ws-cycle__option ws-cycle__option--${kind}" title="${wsEscape(option.label)}">` +
+          `<input type="radio" name="cycle_day" value="${option.value}" aria-label="${wsEscape(option.label)}"${option.value === cycleDay ? " checked" : ""} />` +
+          `<span>${option.number}</span></label>`,
+      )
+      .join("");
+    return `<fieldset class="ws-cycle__group"><legend>${legend}</legend>${buttons}</fieldset>`;
+  };
+  const label = wsFormatDateLabel(dateKey);
+  const centerName = wsCenterLabel();
+  return `
+    <form class="ws-day-form ws-cycle" data-ws-cycle-form="${wsEscape(row.user_id)}" data-ws-date="${dateKey}">
+      <p class="ws-day-form__date">${wsEscape(label)}, ${WS_WEEKDAY_NAMES[wsWeekdayOf(dateKey)]} · ${wsEscape(row.full_name)}${centerName ? ` · ${wsEscape(centerName)}` : ""}</p>
+      <p class="ws-cycle__question">Какая это смена по графику ${wsEscape(row.pattern)} (${wsEscape(wsTime(row.shift_start))}–${wsEscape(wsTime(row.shift_end))})?</p>
+      <div class="ws-cycle__groups">${group("shift", "Смена")}${group("rest", "Выходной")}</div>
+      <div class="ws-cycle__preview" data-ws-cycle-preview>${wsCyclePreviewHtml(row, dateKey, cycleDay)}</div>
+      <p class="ws-day-form__hint">С ${wsEscape(label)} смены по графику пересчитаются, в том числе в уже созданных следующих месяцах. Дни раньше не меняются; отгулы, больничные, отпуска и ручные смены останутся.</p>
+      <div class="note employee-note employee-note--error hidden" data-ws-day-error></div>
+      <div class="ws-day-form__actions">
+        <button class="primary-button" type="submit">Сохранить</button>
+        <button class="ghost-button" type="button" data-ws-day-cancel>Отмена</button>
+      </div>
+    </form>`;
+}
+
+function openWsCycleModal(userId, dateKey) {
+  const row = wsFindRow(userId);
+  if (!row || !wsCanEdit()) return;
+  const initial = wsCycleInitialDay(row, dateKey);
+  openActionModal(
+    `Установить смену — ${row.full_name}`,
+    wsCycleModalHtml(row, dateKey, initial),
+    "modal--schedule-day modal--schedule-cycle",
+  );
+  const form = actionModalContent?.querySelector("[data-ws-cycle-form]");
+  if (!form) return;
+  const selected = () => Number(form.querySelector('input[name="cycle_day"]:checked')?.value) || 0;
+  const errorNote = form.querySelector("[data-ws-day-error]");
+  form.querySelector("[data-ws-day-cancel]")?.addEventListener("click", () => closeActionModal());
+  form.addEventListener("change", () => {
+    errorNote?.classList.add("hidden");
+    const preview = form.querySelector("[data-ws-cycle-preview]");
+    if (preview && selected()) preview.innerHTML = wsCyclePreviewHtml(row, dateKey, selected());
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const submit = form.querySelector('button[type="submit"]');
+    if (submit) submit.disabled = true;
+    const error = await wsSubmitCycleDay(userId, dateKey, selected(), () => closeActionModal());
+    if (!error) return;
+    if (submit) submit.disabled = false;
+    if (errorNote) {
+      errorNote.textContent = error;
+      errorNote.classList.remove("hidden");
+    }
+  });
+}
+
+// «Сохранить» в окне: отмеченный день и его номер в цикле уходят на сервер, затем таблица перечитывается.
+// Возвращает текст ошибки или пустую строку; onSaved закрывает окно до перерисовки таблицы.
+async function wsSubmitCycleDay(userId, dateKey, cycleDay, onSaved = () => {}) {
+  const row = wsFindRow(userId);
+  if (!row || !wsCanEdit()) return "Этот месяц сейчас не правится.";
+  const request = wsCycleRequest(row.pattern, dateKey, cycleDay);
+  if (request.error) return request.error;
+  const error = await wsSend(wsWithCenter(`/work-schedule/${encodeURIComponent(userId)}/first-shift`), "POST", request.body);
+  if (error) return error;
+  wsState.cycleUserId = null;
+  onSaved();
+  showToast(
+    `${row.full_name}: ${wsFormatDateLabel(dateKey)} — ${wsCycleDayLabel(row.pattern, request.body.cycle_day)}. ` +
+      `График ${row.pattern} пересчитан с этого дня.`,
+  );
+  await loadWorkSchedule();
+  return "";
 }
 
 function wsDayModalHtml(row, dateKey) {
@@ -1029,14 +1244,15 @@ function openWsAbsenceModal(userId, kind) {
   });
 }
 
-function wsStartFirstShift(userId) {
+// «Установить смену»: следующий клик по дню строки сотрудника открывает окно выбора дня цикла.
+function wsStartCycle(userId) {
   const row = wsFindRow(userId);
   if (!row || !wsCanEdit()) return;
-  if (!row.pattern) {
-    showToast("У сотрудника не задан график: задайте его в разделе «Сотрудник».");
+  if (!wsCycleParts(row.pattern)) {
+    showToast("У сотрудника не задан график: задайте его в разделе «Сотрудники».");
     return;
   }
-  wsState.firstShiftUserId = Number(userId);
+  wsState.cycleUserId = Number(userId);
   renderApp();
 }
 
@@ -1216,16 +1432,12 @@ function bindWorkScheduleEvents() {
   root.querySelectorAll("[data-ws-list-toggle]").forEach((button) => button.addEventListener("click", wsToggleList));
   root.querySelector("[data-ws-report]")?.addEventListener("click", openWsMonthReport);
   root.querySelector("[data-ws-clear-selection]")?.addEventListener("click", () => wsSelectUser(wsState.selectedUserId));
-  root.querySelectorAll("[data-ws-first-shift-start]").forEach((button) => {
-    button.addEventListener("click", () => wsStartFirstShift(button.dataset.wsFirstShiftStart));
+  root.querySelectorAll("[data-ws-cycle-start]").forEach((button) => {
+    button.addEventListener("click", () => wsStartCycle(button.dataset.wsCycleStart));
   });
-  root.querySelector("[data-ws-first-shift-cancel]")?.addEventListener("click", () => {
-    wsState.firstShiftUserId = null;
+  root.querySelector("[data-ws-cycle-cancel]")?.addEventListener("click", () => {
+    wsState.cycleUserId = null;
     renderApp();
-  });
-  root.querySelector("[data-ws-first-shift-form]")?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    wsSubmitFirstShiftDate(event.currentTarget);
   });
   root.querySelectorAll("[data-ws-absence]").forEach((button) => {
     button.addEventListener("click", () => openWsAbsenceModal(button.dataset.wsUser, button.dataset.wsAbsence));

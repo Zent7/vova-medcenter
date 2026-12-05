@@ -138,7 +138,11 @@ class WorkScheduleAbsenceCreate(BaseModel):
 
 
 class WorkScheduleFirstShift(BaseModel):
+    # «Установить смену»: день, который админ отметил в таблице.
     work_date: date
+    # Какой это день цикла: сначала смены, потом выходные (в 5/2 дни 1–5 — смены, 6–7 — выходные).
+    # Без него отмеченный день — первая смена цикла. Верхнюю границу проверяет сервер по шаблону.
+    cycle_day: int = Field(default=1, ge=1, le=14)
 
 
 class WorkScheduleFactItem(BaseModel):

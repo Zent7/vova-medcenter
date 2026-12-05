@@ -273,8 +273,11 @@ def start_first_shift(
             status_code=status.HTTP_409_CONFLICT,
             detail="Сначала задайте график сотруднику в этом медцентре в разделе «Сотрудники»",
         )
+    service.check_cycle_day(schedule.schedule_pattern, payload.cycle_day)
     anchor_before = schedule.schedule_anchor_date
-    created = service.restart_pattern(db, user, schedule, payload.work_date)
+    created = service.restart_pattern(db, user, schedule, payload.work_date, cycle_day=payload.cycle_day)
+    anchor = schedule.schedule_anchor_date
+    label = service.cycle_day_label(schedule.schedule_pattern, payload.cycle_day)
     service.audit_schedule_change(
         db,
         staff=user,
@@ -283,12 +286,19 @@ def start_first_shift(
         action="first_shift",
         payload={
             "center": center.name,
-            "work_date": payload.work_date.isoformat(),
+            # Первая смена цикла, как и в прежних записях; отмеченный день и его номер в цикле — рядом.
+            "work_date": anchor.isoformat(),
             "anchor_before": anchor_before.isoformat() if anchor_before else None,
             "created": created,
+            "marked_date": payload.work_date.isoformat(),
+            "cycle_day": payload.cycle_day,
+            "pattern": schedule.schedule_pattern,
         },
     )
     db.commit()
+    lines = [f"Первая смена: {anchor:%d.%m.%Y}"]
+    if payload.cycle_day > 1:
+        lines.append(f"Отмечено: {payload.work_date:%d.%m.%Y} — {label}")
     _notify_schedule(
         background_tasks,
         db,
@@ -297,7 +307,7 @@ def start_first_shift(
         center,
         "Изменен график работы",
         [
-            f"Первая смена: {payload.work_date:%d.%m.%Y}",
+            *lines,
             f"График: {schedule.schedule_pattern}, {service.format_time(schedule.schedule_start)}-{service.format_time(schedule.schedule_end)}",
             f"Создано смен: {created}",
         ],

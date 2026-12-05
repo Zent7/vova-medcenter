@@ -102,8 +102,14 @@ function ajDescribeChange(action, payload) {
     case "month_generate":
       return `за ${String(payload.month ?? "").padStart(2, "0")}.${payload.year ?? ""}, создано смен: ${payload.created ?? 0}`;
     case "first_shift": {
+      // work_date — первая смена цикла. «Установить смену» пишет и отмеченный день с его номером в цикле:
+      // «30.11.2026 (02.12.2026 — 3-я смена)». У первой смены и у старых записей отметки нет.
+      const cycleDay = Number(payload.cycle_day) || 1;
+      const marked = cycleDay > 1 && payload.marked_date
+        ? ` (${ajDate(payload.marked_date)} — ${wsCycleDayLabel(payload.pattern, cycleDay)})`
+        : "";
       const was = payload.anchor_before ? `, было ${ajDate(payload.anchor_before)}` : "";
-      return `${ajDate(payload.work_date)}${was}, создано смен: ${payload.created ?? 0}`;
+      return `${ajDate(payload.work_date)}${marked}${was}, создано смен: ${payload.created ?? 0}`;
     }
     case "day_update":
       return `${ajDate(payload.date)}: ${ajDayText(payload.before)} → ${ajDayText(payload.after)}`;
