@@ -1186,21 +1186,22 @@ def get_form_by_printed_number(
     """Находит конкретный типографский бланк без выбора следующего номера.
 
     Для строгого бланка (ВУ) вписанный вручную номер должен быть из заведённой партии.
-    С выбранной пачкой номер ищется только в ней, с «Без пачки» — только среди
-    номеров, не вошедших ни в одну действующую пачку.
+    Пустая серия означает партии, заведённые без серии. У ЛМК серия на бланке не
+    печатается, и номер ищется в партиях с любой серией.
+
+    Окно печати пачку не передаёт: номер, вписанный вручную, ищется во всех пачках и
+    среди номеров без пачки. С пачкой номер ищется только в ней, с «Без пачки» —
+    только среди номеров, не вошедших ни в одну действующую пачку.
     """
 
     lookup_series = normalize_lookup_series(blank_type, series)
     series_clean = (lookup_series or "").strip()
-    if not series_clean and batch_part_id is None and blank_type != BLANK_TYPE_LMK_MEDICAL_CERTIFICATE:
-        raise BlankRangeInvalidError("Укажите серию бланка")
-
     number_value = parse_number_input(number_input)
     query = select(BlankForm).where(
         BlankForm.blank_type == blank_type,
         BlankForm.number_value == number_value,
     )
-    if lookup_series is not None:
+    if lookup_series is not None or blank_type != BLANK_TYPE_LMK_MEDICAL_CERTIFICATE:
         query = query.where(BlankForm.series == (series_clean or None))
     if strict_only:
         query = query.where(_not_auto_numbered(), _not_certificate_series())

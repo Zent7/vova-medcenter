@@ -13,7 +13,7 @@ function harness(request = async () => []) {
   const appState = { auth: { userId: 10 } };
   const storage = new Map();
   const window = { localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: (key) => storage.delete(key) } };
-  const helpers = new Function("appState", "window", "apiRequest", "resolveNumberedCertificateLookupSeries", "getBlankSeriesMatchKey", "normalizeBlankSeries", "normalizeDriverPrintBlank", "isStrictDriverBlankSeries", "escapeHtml", "BLANK_TYPE_LMK_MEDICAL_CERTIFICATE", `${helperSource}\nreturn { getBlankBatchPartStorageKey, storeBlankBatchPart, getDriverFlowBatchPartId, applyDriverFlowBatchPart, loadDriverFlowBatchParts, pickManualDriverBlank, renderDriverFlowBatchControls };`)(
+  const helpers = new Function("appState", "window", "apiRequest", "resolveNumberedCertificateLookupSeries", "getBlankSeriesMatchKey", "normalizeBlankSeries", "normalizeDriverPrintBlank", "isStrictDriverBlankSeries", "escapeHtml", "BLANK_TYPE_LMK_MEDICAL_CERTIFICATE", `${helperSource}\nreturn { getBlankBatchPartStorageKey, storeBlankBatchPart, getDriverFlowBatchPartId, applyDriverFlowBatchPart, loadDriverFlowBatchParts, pickManualDriverBlank, renderDriverFlowBatchControls, needsDriverFlowBatchPartChoice, isBlankPickedFromPack };`)(
     appState, window, request, (series) => normalize(series), (series) => normalize(series).toLowerCase(), normalize, (form) => form, () => false, (value) => value, LMK,
   );
   return { ...helpers, appState, storage };
@@ -99,28 +99,52 @@ test("ответ старого запроса серий не заменяет 
   assert.equal(flow.batchPartsLoading, false);
 });
 
-test("ручной номер проверяется в выбранной пачке перед записью в историю", async () => {
-  const calls = [];
-  const h = harness(async (url, options) => {
-    calls.push({ url, options });
-    return { id: 42, full_number: "41000502", batch_part_id: 12 };
-  });
-  const flow = state({ batchParts: batches()[0].parts, batchPartId: 12 });
-  const blank = await h.pickManualDriverBlank(flow, "000502");
-  const exact = new URL(calls[0].url, "http://test");
-  assert.equal(exact.pathname, "/blanks/forms/exact");
-  assert.equal(exact.searchParams.get("batch_part_id"), "12");
-  assert.equal(exact.searchParams.get("number"), "000502");
-  assert.equal(calls[1].url, "/blanks/forms/42/manual-pick");
-  assert.equal(calls[1].options.method, "POST");
-  assert.equal(blank.batch_part_id, 12);
+// Оператор вписывает номер с бланка, который у него в руках: пачку для этого выбирать не нужно
+// (просьба клиники, декабрь 2026). Ни своя, ни чужая, ни «Без пачки» в поиск номера не попадает.
+test("ручной номер проверяется без пачки: выбранная пачка в запрос не попадает", async () => {
+  const parts = [...batches()[0].parts, { id: "outside", free_count: 4 }];
+  for (const extra of [{ batchPartId: null }, { batchPartId: 11 }, { batchPartId: "outside" }, { batchPartsError: "Не удалось загрузить пачки бланков" }]) {
+    const calls = [];
+    const h = harness(async (url, options) => {
+      calls.push({ url, options });
+      return { id: 42, full_number: "41000502", batch_part_id: 12, status: "free" };
+    });
+    const blank = await h.pickManualDriverBlank(state({ batchParts: parts, ...extra }), "000502");
+    const exact = new URL(calls[0].url, "http://test");
+    assert.equal(exact.pathname, "/blanks/forms/exact");
+    assert.equal(exact.searchParams.get("number"), "000502");
+    assert.equal(exact.searchParams.has("batch_part_id"), false);
+    assert.equal(exact.searchParams.has("outside_parts"), false);
+    assert.equal(calls[1].url, "/blanks/forms/42/manual-pick");
+    assert.equal(calls[1].options.method, "POST");
+    assert.equal(blank.batch_part_id, 12);
+    assert.equal(blank.pickedByHand, true);
+  }
 });
 
 test("при неверном номере история успешного ручного выбора не записывается", async () => {
   const calls = [];
-  const h = harness(async (url) => { calls.push(url); throw new Error("Номер не найден в выбранной пачке"); });
+  const h = harness(async (url) => { calls.push(url); throw new Error("Бланк с указанными серией и номером не найден"); });
   await assert.rejects(h.pickManualDriverBlank(state({ batchParts: batches()[0].parts, batchPartId: 12 }), "999999"), /не найден/);
   assert.equal(calls.length, 1);
+});
+
+test("смена пачки сбрасывает только свободный номер, подобранный из пачки", () => {
+  const h = harness();
+  assert.equal(h.isBlankPickedFromPack({ id: 1, status: "free" }), true);
+  assert.equal(h.isBlankPickedFromPack({ id: 1, status: "free", pickedByHand: true }), false);
+  assert.equal(h.isBlankPickedFromPack({ id: 1, status: "issued" }), false);
+  assert.equal(h.isBlankPickedFromPack(null), false);
+});
+
+test("пачку нужно выбрать только для подбора следующего номера", () => {
+  const h = harness();
+  const parts = batches()[0].parts;
+  assert.equal(h.needsDriverFlowBatchPartChoice(state({ batchParts: parts })), true);
+  assert.equal(h.needsDriverFlowBatchPartChoice(state({ batchParts: parts, batchPartId: 12 })), false);
+  assert.equal(h.needsDriverFlowBatchPartChoice(state()), false);
+  const html = h.renderDriverFlowBatchControls(state({ batchParts: parts }));
+  assert.match(html, /Пачка нужна, чтобы «Найти номер» взял следующий номер из её диапазона\. Номер, вписанный вручную, проверяется без пачки\./);
 });
 
 test("пачки без серии загружаются для выбранного центра и не смешиваются с другими сериями", async () => {
@@ -195,7 +219,7 @@ test("когда свободных номеров вне пачек нет, п�
   await h.loadDriverFlowBatchParts(flow);
   assert.deepEqual(flow.batchParts.map((part) => part.id), [11, 12]);
   assert.equal(h.getDriverFlowBatchPartId(flow), null);
-  assert.throws(() => h.applyDriverFlowBatchPart(new URLSearchParams(), flow), /^Error: Выберите свою пачку бланков$/);
+  assert.throws(() => h.applyDriverFlowBatchPart(new URLSearchParams(), flow), /^Error: Выберите свою пачку бланков либо впишите номер бланка вручную$/);
 });
 
 test("серия без пачек не получает пункта «Без пачки»: номер подбирается как раньше", async () => {
@@ -208,18 +232,12 @@ test("серия без пачек не получает пункта «Без �
   assert.equal(query.toString(), "");
 });
 
-test("ручной номер с «Без пачки» ищется среди номеров вне пачек", async () => {
-  const calls = [];
-  const h = harness(async (url) => {
-    calls.push(url);
-    return { id: 43, full_number: "41000005", batch_part_id: null };
-  });
-  const flow = state({ batchParts: [...batchesWithFreeNumbers()[0].parts, { id: "outside", free_count: 4 }], batchPartId: "outside" });
-  await h.pickManualDriverBlank(flow, "000005");
-  assert.equal(calls.length, 2);
-  const exact = new URL(calls[0], "http://test");
-  assert.equal(exact.pathname, "/blanks/forms/exact");
-  assert.equal(exact.searchParams.get("outside_parts"), "true");
-  assert.equal(exact.searchParams.has("batch_part_id"), false);
-  assert.equal(calls[1], "/blanks/forms/43/manual-pick");
+test("подсказка «Найти номер» без пачки напоминает, что номер можно вписать вручную", async () => {
+  const h = harness(async () => batchesWithFreeNumbers());
+  const flow = state();
+  await h.loadDriverFlowBatchParts(flow);
+  assert.throws(
+    () => h.applyDriverFlowBatchPart(new URLSearchParams(), flow),
+    /^Error: Выберите свою пачку бланков или «Без пачки» либо впишите номер бланка вручную$/,
+  );
 });

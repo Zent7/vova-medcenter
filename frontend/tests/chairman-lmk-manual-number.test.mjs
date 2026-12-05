@@ -112,7 +112,24 @@ test("unavailable manual number fails without falling back to the old blank", as
   assert.equal(selectedPrintBlanks.has("ЛМК"), false);
 });
 
-for (const change of ["number", "series", "menu", "pack"]) {
+// A typed number does not depend on the pack: the pack only tells «Найти номер» where to take
+// the next number from, so choosing another pack during the check keeps the checked number.
+test("a pack change during an exact lookup keeps the checked number", async () => {
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const { context, input, selectedPrintBlanks, picks } = createResolver({ pick: () => pending });
+  const resolution = context.resolveBlank("ЛМК");
+  for (let i = 0; picks.length === 0 && i < 5; i += 1) await Promise.resolve();
+  assert.equal(picks.length, 1);
+  context.batchState.batchPartId = 22;
+  finish({ id: 202, series: "ЛМК", full_number: "ЛМК66483001", status: "free" });
+  const blank = await resolution;
+  assert.equal(blank.id, 202);
+  assert.equal(selectedPrintBlanks.get("ЛМК"), blank);
+  assert.equal(input.value, "66483001");
+});
+
+for (const change of ["number", "series", "menu"]) {
   test(`a pending exact lookup cannot overwrite a changed ${change}`, async () => {
     let finish;
     const pending = new Promise(resolve => { finish = resolve; });
@@ -123,7 +140,6 @@ for (const change of ["number", "series", "menu", "pack"]) {
     assert.equal(picks.length, 1);
     if (change === "number") input.value = "66483002";
     if (change === "series") context.chairmanPrintBlankState.selectedSeries = "ДРУГАЯ";
-    if (change === "pack") context.batchState.batchPartId = 22;
     if (change === "menu") context.chairmanPrintBlankState.blanks = new Map();
     finish({ id: 202, series: "ЛМК", full_number: "ЛМК66483001", status: "free" });
     await assert.rejects(resolution);

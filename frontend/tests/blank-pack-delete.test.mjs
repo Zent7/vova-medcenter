@@ -229,8 +229,11 @@ function driverWindow({ remainingParts }) {
       if (url.pathname === "/blanks/batches") return [batch()];
       if (["/blanks/forms/next", "/blanks/forms/exact"].includes(url.pathname)) {
         if (deleted && url.searchParams.get("batch_part_id") === "12") throw deletedPackError();
-        return { id: 501, series: "41", full_number: "41000501", status: "free" };
+        const number = url.searchParams.get("number") || "000501";
+        return { id: Number(number), series: "41", full_number: `41${number}`, status: "free" };
       }
+      const pick = url.pathname.match(/^\/blanks\/forms\/(\d+)\/manual-pick$/);
+      if (pick) return { id: Number(pick[1]), series: "41", full_number: `41${pick[1].padStart(6, "0")}`, status: "free" };
       throw new Error(`Unexpected request ${path}`);
     },
     openActionModal(_title, content) {
@@ -265,21 +268,34 @@ function driverWindow({ remainingParts }) {
 }
 
 test("окно печати: удалённую пачку перечитывают и просят выбрать пачку или «Без пачки» заново", async () => {
-  for (const button of ["driverFindBlank", "driverPickManualNumber"]) {
-    const w = driverWindow({ remainingParts: [13] });
-    await w.context.openDriverPrintFlow();
-    assert.match(w.html(), /<option value="12" selected>/);
-    w.deletePack();
-    if (button === "driverPickManualNumber") w.type("000700");
-    const batchLoads = w.requests("/blanks/batches").length;
-    await w.click(button);
-    assert.equal(w.requests("/blanks/batches").length, batchLoads + 1, "пачки перечитаны");
-    assert.match(w.html(), /driver-print-classic__error">Выбранную пачку удалили в разделе «Бланки»\. Выберите свою пачку или «Без пачки» заново\./);
-    assert.doesNotMatch(w.html(), /<option value="12"/);
-    assert.match(w.html(), /<option value="" selected>Выберите свою пачку<\/option>/);
-    assert.match(w.html(), /<option value="13" >Пачка 2: 001001–001500/);
-    assert.match(w.html(), /<option value="outside" >Без пачки: номера, не вошедшие в пачки · свободно 499/);
-  }
+  const w = driverWindow({ remainingParts: [13] });
+  await w.context.openDriverPrintFlow();
+  assert.match(w.html(), /<option value="12" selected>/);
+  w.deletePack();
+  const batchLoads = w.requests("/blanks/batches").length;
+  await w.click("driverFindBlank");
+  assert.equal(w.requests("/blanks/batches").length, batchLoads + 1, "пачки перечитаны");
+  assert.match(w.html(), /driver-print-classic__error">Выбранную пачку удалили в разделе «Бланки»\. Выберите свою пачку или «Без пачки» заново\./);
+  assert.doesNotMatch(w.html(), /<option value="12"/);
+  assert.match(w.html(), /<option value="" selected>Выберите свою пачку<\/option>/);
+  assert.match(w.html(), /<option value="13" >Пачка 2: 001001–001500/);
+  assert.match(w.html(), /<option value="outside" >Без пачки: номера, не вошедшие в пачки · свободно 499/);
+});
+
+// Вписанный вручную номер пачку не передаёт, поэтому удалённая пачка, ещё выбранная в окне, ему не мешает.
+test("окно печати: вписанный вручную номер принимается и после удаления выбранной пачки", async () => {
+  const w = driverWindow({ remainingParts: [13] });
+  await w.context.openDriverPrintFlow();
+  w.deletePack();
+  w.type("000700");
+  const batchLoads = w.requests("/blanks/batches").length;
+  await w.click("driverPickManualNumber");
+  assert.equal(w.requests("/blanks/batches").length, batchLoads, "ручному номеру пачки не нужны");
+  assert.equal(new URL(w.requests("/blanks/forms/exact")[0], "http://test").searchParams.has("batch_part_id"), false);
+  assert.deepEqual(w.requests("/blanks/forms/700/manual-pick"), ["/blanks/forms/700/manual-pick"]);
+  assert.doesNotMatch(w.html(), /driver-print-classic__error/);
+  assert.match(w.html(), /id="driverBlankNumber"[^>]*value="000700"/);
+  assert.match(w.html(), /data-driver-print-variant="driver_front" >/);
 });
 
 test("окно печати: после удаления единственной пачки номер подбирается без пачки", async () => {
@@ -306,42 +322,69 @@ test("ответ 409 по другой причине не считается у
   assert.equal(isDeletedBlankPartError(null), false);
 });
 
-test("окно председателя: при удалённой пачке выбор номера сбрасывается и пачки перечитываются", async () => {
+// Сервер ответил бы 409, если бы ручной номер искали в удалённой пачке 12: его ищут без пачки.
+function manualLookupApi(calls, series) {
+  return async (path) => {
+    calls.push(path);
+    const url = new URL(path, "http://test");
+    if (url.searchParams.get("batch_part_id") === "12") throw deletedPackError();
+    if (url.pathname === "/blanks/forms/exact") {
+      return { id: 700, series, full_number: `${series}${url.searchParams.get("number")}`, status: "free" };
+    }
+    if (url.pathname === "/blanks/forms/700/manual-pick") return { id: 700, series, full_number: `${series}000700`, status: "free" };
+    throw new Error(`Unexpected request ${path}`);
+  };
+}
+
+function manualLookupContext(series, blankType, extra) {
+  return {
+    URLSearchParams,
+    normalizeBlankSeries: normalize,
+    resolveNumberedCertificateLookupSeries: normalize,
+    isStrictDriverBlankSeries: () => false,
+    normalizeDriverPrintBlank: (blank) => blank,
+    getChairmanBatchState: async () => ({
+      selectedSeries: series, selectedCertificateType: "", seriesOptions: [], centerId: 3, blankType,
+      batchParts: [{ id: 12 }], batchPartId: 12,
+    }),
+    getDriverFlowBatchPartId: (state) => state.batchPartId,
+    setChairmanBlankBusy() {},
+    ...extra,
+  };
+}
+
+test("окно председателя: вписанный номер проверяется и при удалённой выбранной пачке", async () => {
   const selectedPrintBlanks = new Map([["41", { id: 55, series: "41", full_number: "41000501", status: "free" }]]);
-  const reloads = [], messages = [];
-  const context = vm.createContext({
+  const calls = [], messages = [];
+  const context = vm.createContext(manualLookupContext("41", "driver_medical_certificate", {
     certificateTemplateMenu: true,
     chairmanPrintBlankState: { blanks: selectedPrintBlanks, selectedSeries: "41", blankPicking: false },
     chairmanNumberInput: { value: "000700", readOnly: false },
     selectedPrintBlanks,
     chairmanManualDrafts: new Set(["41"]),
-    normalizeBlankSeries: normalize,
-    getChairmanBatchState: async () => ({ selectedSeries: "41", batchParts: [{ id: 12 }], batchPartId: 12 }),
-    getDriverFlowBatchPartId: (state) => state.batchPartId,
-    pickManualDriverBlank: async () => { throw deletedPackError(); },
-    reloadChairmanBatchPartsAfterDelete: async (series) => { reloads.push(series); return "Выбранную пачку удалили в разделе «Бланки»."; },
-    setChairmanBlankBusy() {},
+    apiRequest: manualLookupApi(calls, "41"),
     showToast: (message) => messages.push(message),
     humanizeApiError: (error) => error.message,
     actionModalContent: { querySelector: () => null },
-  });
+  }));
   vm.runInContext([
-    between("function isDeletedBlankPartError(", "async function reloadDriverFlowBatchPartsAfterDelete("),
     between("function getDriverPrintBlankParts(", "function normalizeDriverPrintBlank("),
+    between("async function pickManualDriverBlank(", "async function openDriverPrintFlow("),
     between("const pickManualChairmanBlank = async", 'actionModalContent?.querySelector("[data-chairman-manual-blank]")'),
     "this.pickManual = pickManualChairmanBlank;",
   ].join("\n"), context);
   await context.pickManual();
-  assert.deepEqual(reloads, ["41"]);
-  assert.deepEqual(messages, ["Выбранную пачку удалили в разделе «Бланки»."]);
-  assert.equal(selectedPrintBlanks.has("41"), false);
+  assert.equal(calls.some((path) => path.includes("batch_part_id")), false);
+  assert.deepEqual(messages, ["Бланк 41000700 проверен, выбор записан в историю"]);
+  assert.equal(selectedPrintBlanks.get("41").id, 700);
+  assert.equal(selectedPrintBlanks.get("41").pickedByHand, true);
 });
 
-test("окно председателя (ЛМК): номер из удалённой пачки не выбирается, пачки перечитываются", async () => {
+test("окно председателя (ЛМК): вписанный номер выбирается и при удалённой выбранной пачке", async () => {
   const input = { value: "66483001" };
   const selectedPrintBlanks = new Map();
-  const reloads = [];
-  const context = vm.createContext({
+  const calls = [];
+  const context = vm.createContext(manualLookupContext("ЛМК", "lmk_medical_certificate", {
     document: { getElementById: () => input },
     client: { id: 7 },
     visit: { id: "encounter-8", backendId: 8 },
@@ -349,24 +392,17 @@ test("окно председателя (ЛМК): номер из удалённ
     chairmanPrintBlankState: { blanks: selectedPrintBlanks, selectedSeries: "ЛМК" },
     chairmanBlankNumberEdited: true,
     chairmanManualDrafts: new Set(),
-    getChairmanBatchState: async () => ({ selectedSeries: "ЛМК", batchParts: [{ id: 12 }], batchPartId: 12 }),
-    getDriverFlowBatchPartId: (state) => state.batchPartId,
-    setChairmanBlankBusy() {},
-    normalizeBlankSeries: normalize,
     formatApiDate: (value) => value,
-    pickManualDriverBlank: async () => { throw deletedPackError(); },
-    reloadChairmanBatchPartsAfterDelete: async (series) => {
-      reloads.push(series);
-      return "Выбранную пачку удалили в разделе «Бланки». Выберите свою пачку заново.";
-    },
-  });
+    apiRequest: manualLookupApi(calls, "ЛМК"),
+  }));
   vm.runInContext([
-    between("function isDeletedBlankPartError(", "async function reloadDriverFlowBatchPartsAfterDelete("),
     between("function getDriverPrintBlankParts(", "function normalizeDriverPrintBlank("),
+    between("async function pickManualDriverBlank(", "async function openDriverPrintFlow("),
     between("const resolveChairmanPrintBlank = async", "chairmanPrintBlankState.resolveBlank = resolveChairmanPrintBlank"),
     "this.resolveBlank = resolveChairmanPrintBlank;",
   ].join("\n"), context);
-  await assert.rejects(context.resolveBlank("ЛМК"), /^Error: Выбранную пачку удалили в разделе «Бланки»\. Выберите свою пачку заново\.$/);
-  assert.deepEqual(reloads, ["ЛМК"]);
-  assert.equal(selectedPrintBlanks.has("ЛМК"), false);
+  const blank = await context.resolveBlank("ЛМК");
+  assert.equal(blank.id, 700);
+  assert.equal(calls.some((path) => path.includes("batch_part_id")), false);
+  assert.equal(selectedPrintBlanks.get("ЛМК"), blank);
 });

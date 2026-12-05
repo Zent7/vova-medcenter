@@ -11612,13 +11612,28 @@ function getDriverFlowBatchPartId(flowState) {
   return chosen.id === BLANK_PART_OUTSIDE ? BLANK_PART_OUTSIDE : Number(chosen.id);
 }
 
+// У серии есть пачки, а своя не выбрана: следующий номер брать неоткуда. Вписанному
+// вручную номеру пачка не нужна.
+function needsDriverFlowBatchPartChoice(flowState) {
+  return Boolean(flowState.batchParts?.length) && !getDriverFlowBatchPartId(flowState);
+}
+
+// Свободный номер, который «Найти номер» взял из выбранной пачки. Смена пачки сбрасывает
+// только его: вписанный вручную номер и уже выданный бланк от пачки не зависят.
+function isBlankPickedFromPack(blank) {
+  return Boolean(blank?.id) && blank.status === "free" && !blank.pickedByHand;
+}
+
+// Пачка нужна только подбору следующего номера («Найти номер», замена бракованного бланка).
 function applyDriverFlowBatchPart(query, flowState) {
   if (flowState.batchPartsLoading) throw new Error("Дождитесь загрузки пачек бланков");
   if (flowState.batchPartsError) throw new Error(flowState.batchPartsError);
   const partId = getDriverFlowBatchPartId(flowState);
-  if (flowState.batchParts?.length && !partId) {
+  if (needsDriverFlowBatchPartChoice(flowState)) {
     const canTakeOutside = flowState.batchParts.some((part) => part.id === BLANK_PART_OUTSIDE);
-    throw new Error(canTakeOutside ? "Выберите свою пачку бланков или «Без пачки»" : "Выберите свою пачку бланков");
+    throw new Error(canTakeOutside
+      ? "Выберите свою пачку бланков или «Без пачки» либо впишите номер бланка вручную"
+      : "Выберите свою пачку бланков либо впишите номер бланка вручную");
   }
   if (!partId) return;
   if (partId === BLANK_PART_OUTSIDE) query.set("outside_parts", "true");
@@ -11720,7 +11735,7 @@ function renderDriverFlowBatchControls(flowState, selectId = "driverBatchPart", 
   const parts = flowState.batchParts || [];
   const selectedId = getDriverFlowBatchPartId(flowState);
   const selected = parts.find((part) => String(part.id) === String(selectedId));
-  let summary = "Выберите свою пачку. Следующий номер будет взят только из её диапазона.";
+  let summary = "Пачка нужна, чтобы «Найти номер» взял следующий номер из её диапазона. Номер, вписанный вручную, проверяется без пачки.";
   if (selected?.id === BLANK_PART_OUTSIDE) {
     summary = `Без пачки: номера, которые не вошли ни в одну пачку. Свободно: ${Number(selected.free_count || 0)}.`;
   } else if (selected) {
@@ -11734,6 +11749,8 @@ function renderDriverFlowBatchControls(flowState, selectId = "driverBatchPart", 
 }
 
 // Номер, вписанный вручную: бланк берём только свободный из заведённой партии, выбор идёт в историю.
+// Пачку не спрашиваем: номер напечатан на бланке, который у оператора в руках, поэтому ищем его во
+// всех пачках серии и среди номеров без пачки. Выбранная пачка, даже чужая или удалённая, не мешает.
 async function pickManualDriverBlank(flowState, number) {
   const lookupSeries =
     resolveNumberedCertificateLookupSeries(
@@ -11748,9 +11765,9 @@ async function pickManualDriverBlank(flowState, number) {
     number,
   });
   if (isStrictDriverBlankSeries(lookupSeries, flowState.blankType)) query.set("strict_only", "true");
-  applyDriverFlowBatchPart(query, flowState);
   const form = await apiRequest(`/blanks/forms/exact?${query.toString()}`);
-  return normalizeDriverPrintBlank(await apiRequest(`/blanks/forms/${Number(form.id)}/manual-pick`, { method: "POST" }));
+  const blank = normalizeDriverPrintBlank(await apiRequest(`/blanks/forms/${Number(form.id)}/manual-pick`, { method: "POST" }));
+  return { ...blank, pickedByHand: true };
 }
 
 async function openDriverPrintFlow(options = {}) {
@@ -11923,7 +11940,12 @@ async function openDriverPrintFlow(options = {}) {
 
   await loadDriverFlowBatchParts(flowState);
 
-  if (!flowState.currentBlank && isPreenteredBlankFlow(flowState.selectedSeries, flowState.blankType)) {
+  // Пачка не выбрана: номер впишут вручную или найдут, выбрав пачку. Ошибкой это не считаем.
+  if (
+    !flowState.currentBlank &&
+    isPreenteredBlankFlow(flowState.selectedSeries, flowState.blankType) &&
+    !needsDriverFlowBatchPartChoice(flowState)
+  ) {
     try {
       const query = new URLSearchParams({
         blank_type: flowState.blankType,
@@ -12361,17 +12383,18 @@ async function openDriverPrintFlow(options = {}) {
       }
     });
 
+    // Пачка решает только, откуда «Найти номер» возьмёт следующий номер. Вписанный вручную
+    // номер при смене пачки остаётся в поле; сбрасывается лишь номер, подобранный из прежней пачки.
     document.getElementById("driverBatchPart")?.addEventListener("change", (event) => {
       flowState.batchPartId = parseBlankBatchPartChoice(event.target.value);
       storeBlankBatchPart(flowState);
-      flowState.manualNumberDraft = null;
-      flowState.currentBlank = null;
+      if (isBlankPickedFromPack(flowState.currentBlank)) flowState.currentBlank = null;
       flowState.error = "";
       renderFlow();
     });
 
     // Номер, вписанный вручную, берём только свободный из заведённой партии; выбор идёт в историю.
-    // Вписанный номер остаётся в поле и во время проверки, и после отказа.
+    // Пачку для этого выбирать не нужно. Вписанный номер остаётся в поле и во время проверки, и после отказа.
     const pickManualBlankNumber = async () => {
       if (flowState.loading) return;
       const number = String(document.getElementById("driverBlankNumber")?.value || "").trim();
@@ -12401,9 +12424,7 @@ async function openDriverPrintFlow(options = {}) {
         showToast(`Выбран бланк ${nextParts.fullNumber || nextParts.number}, номер записан в историю`);
       } catch (error) {
         flowState.currentBlank = null;
-        flowState.error = isDeletedBlankPartError(error)
-          ? await reloadDriverFlowBatchPartsAfterDelete(flowState)
-          : humanizeApiError(error, "Бланк с таким номером не найден в заведённых партиях");
+        flowState.error = humanizeApiError(error, "Бланк с таким номером не найден в заведённых партиях");
       } finally {
         flowState.loading = false;
         renderFlow();
@@ -12475,6 +12496,13 @@ async function openDriverPrintFlow(options = {}) {
         }
 
         flowState.currentBlank = null;
+        // Номер вписывали вручную, а своя пачка не выбрана: следующий взять неоткуда, его впишут.
+        if (needsDriverFlowBatchPartChoice(flowState)) {
+          await refreshDocumentWorkflowState(flowState.clientId, flowState.visit.backendId || null);
+          flowState.error = `Бланк ${currentBlank.full_number || ""} списан. Впишите номер следующего бланка или выберите свою пачку и нажмите «Найти номер».`;
+          showToast(flowState.error);
+          return;
+        }
         const query = new URLSearchParams({
           blank_type: flowState.blankType,
           center_id: String(flowState.centerId),
@@ -14980,12 +15008,14 @@ function bindContentEvents() {
           controls.innerHTML = state.batchPartsError
             ? `<div class="driver-print-classic__error">${escapeHtml(state.batchPartsError)}</div>`
             : renderDriverFlowBatchControls(state, "chairmanBatchPart", chairmanPrintBlankState.blankPicking);
+          // Как в окне водительской справки: вписанный вручную номер при смене пачки остаётся,
+          // сбрасывается лишь номер, подобранный из прежней пачки.
           controls.querySelector("#chairmanBatchPart")?.addEventListener("change", (event) => {
             state.batchPartId = parseBlankBatchPartChoice(event.target.value);
             storeBlankBatchPart(state);
+            if (!isBlankPickedFromPack(selectedPrintBlanks.get(series))) return;
             selectedPrintBlanks.delete(series);
-            chairmanManualDrafts.delete(series);
-            if (input) input.value = "";
+            if (input && !chairmanManualDrafts.has(series)) input.value = "";
           });
         } catch (error) {
           showToast(humanizeApiError(error, "Не удалось загрузить пачки бланков"));
@@ -15019,19 +15049,17 @@ function bindContentEvents() {
         }
         setChairmanBlankBusy(true);
         try {
+          // Вписанный номер ищем без пачки: она нужна только «Найти номер».
           const state = await getChairmanBatchState(series);
-          const partId = getDriverFlowBatchPartId(state);
           const blank = await pickManualDriverBlank(state, number);
-          if (chairmanPrintBlankState.selectedSeries !== series || getDriverFlowBatchPartId(state) !== partId) return;
+          if (chairmanPrintBlankState.selectedSeries !== series) return;
           selectedPrintBlanks.set(series, blank);
           chairmanManualDrafts.delete(series);
           if (chairmanNumberInput) chairmanNumberInput.value = getDriverPrintBlankParts(blank, series).number;
           showToast(`Бланк ${blank.full_number} проверен, выбор записан в историю`);
         } catch (error) {
           selectedPrintBlanks.delete(series);
-          showToast(isDeletedBlankPartError(error)
-            ? await reloadChairmanBatchPartsAfterDelete(series)
-            : humanizeApiError(error, "Номер не найден в заведённых партиях или уже занят"));
+          showToast(humanizeApiError(error, "Номер не найден в заведённых партиях или уже занят"));
         } finally {
           setChairmanBlankBusy(false);
         }
@@ -15055,15 +15083,14 @@ function bindContentEvents() {
 
         setChairmanBlankBusy(true);
         try {
+          // Вписанный номер ищем без пачки: смена пачки во время проверки его не отменяет.
           const state = await getChairmanBatchState(normalizedSeries);
-          const partId = getDriverFlowBatchPartId(state);
           const blank = await pickManualDriverBlank(state, number);
           if (
             document.getElementById("chairmanPrintBlankNumber") !== numberInput ||
             String(numberInput?.value || "").trim() !== number ||
             chairmanPrintBlankState.blanks !== selectedPrintBlanks ||
-            chairmanPrintBlankState.selectedSeries !== normalizedSeries ||
-            getDriverFlowBatchPartId(state) !== partId
+            chairmanPrintBlankState.selectedSeries !== normalizedSeries
           ) {
             throw new Error("Номер или серия бланка изменены. Повторите выбор номера");
           }
@@ -15073,9 +15100,6 @@ function bindContentEvents() {
           chairmanBlankNumberEdited = false;
           chairmanManualDrafts.delete(normalizedSeries);
           return blank;
-        } catch (error) {
-          if (isDeletedBlankPartError(error)) throw new Error(await reloadChairmanBatchPartsAfterDelete(normalizedSeries));
-          throw error;
         } finally {
           setChairmanBlankBusy(false);
         }
@@ -15267,6 +15291,11 @@ function bindContentEvents() {
           if (numberInput) numberInput.value = "";
           chairmanBlankNumberEdited = false;
           await refreshDocumentWorkflowState(client?.id, visit?.backendId || null);
+          // Своя пачка не выбрана, например номер вписывали вручную: следующий номер тоже впишут.
+          if (needsDriverFlowBatchPartChoice(await getChairmanBatchState(series))) {
+            showToast(`Бланк ${currentBlank.full_number || ""} списан. Впишите номер следующего бланка или выберите свою пачку и нажмите «Найти номер»`);
+            return;
+          }
           showToast(`Бланк ${currentBlank.full_number || ""} списан. Подставляем следующий номер`);
           await findChairmanBlank(series, null);
         } catch (error) {

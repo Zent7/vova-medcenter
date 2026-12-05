@@ -12,7 +12,7 @@ from sqlalchemy.orm import sessionmaker
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import app.models  # noqa: E402,F401
-from app.api.v1.routes.blanks import manual_pick_endpoint  # noqa: E402
+from app.api.v1.routes.blanks import get_exact_form, manual_pick_endpoint  # noqa: E402
 from app.api.v1.routes.documents import generate_document_file  # noqa: E402
 from app.core.config import settings  # noqa: E402
 from app.db.base import Base  # noqa: E402
@@ -138,6 +138,39 @@ class BlankPackSelectionTests(unittest.TestCase):
         self.assertEqual(found.id, self._form(8).id)
         kwargs["center_id"] = self.other_center.id
         self.assertIsNone(get_form_by_printed_number(self.db, **kwargs, batch_part_id=self.second.id))
+
+    def test_print_window_finds_a_manual_number_without_a_pack(self):
+        # Окно печати пачку не передаёт: номер с бланка в руках ищется во всех пачках серии.
+        kwargs = dict(blank_type=DRIVER, center_id=self.center.id, series="41", strict_only=True)
+        for number in (3, 8):
+            found = get_form_by_printed_number(self.db, number_input=f"{number:06d}", **kwargs)
+            self.assertEqual(found.id, self._form(number).id)
+        response = get_exact_form(
+            blank_type=DRIVER, center_id=self.center.id, series="41", number="000008", strict_only=True,
+            batch_part_id=None, outside_parts=False, db=self.db, current_user=self.actor,
+        )
+        self.assertEqual(response.batch_part_id, self.second.id)
+
+    def test_manual_number_without_series_is_found_without_a_pack(self):
+        # Партию строгих бланков ВУ заводят и без серии: раньше её номер находился только с пачкой.
+        batch = create_batch(
+            self.db, blank_type=DRIVER, series=None, number_from_input="000001", number_to_input="000010",
+            received_at=None, comment=None, center_id=self.center.id, user_id=self.actor.id,
+        )
+        split_batch_into_parts(self.db, batch_id=batch.id, pack_size=5, user_id=self.actor.id)
+        self.db.commit()
+        response = get_exact_form(
+            blank_type=DRIVER, center_id=self.center.id, series="", number="000008", strict_only=True,
+            batch_part_id=None, outside_parts=False, db=self.db, current_user=self.actor,
+        )
+        self.assertEqual((response.batch_id, response.full_number, response.series), (batch.id, "000008", None))
+        picked = manual_pick_endpoint(response.id, db=self.db, current_user=self.actor)
+        self.assertEqual(picked.id, response.id)
+        # Номер 8 серии «41» — другой бланк: пустая серия ищет только партии без серии.
+        with_series = get_form_by_printed_number(
+            self.db, blank_type=DRIVER, center_id=self.center.id, series="41", number_input="000008",
+        )
+        self.assertEqual(with_series.batch_id, self.batch.id)
 
     def test_manual_pick_and_print_record_the_actual_operator_and_pack(self):
         form = self._form(8)

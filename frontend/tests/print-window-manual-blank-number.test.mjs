@@ -13,8 +13,9 @@ const between = (start, end) => {
 const normalize = (value) => String(value || "").trim();
 const SERIES = "41";
 
-// Окно «Печать результатов» водительской справки: строгая серия, пачка оператора выбрана.
-function driverWindow() {
+// Окно «Печать результатов» водительской справки: строгая серия, две пачки; по умолчанию
+// оператор раньше выбрал пачку 12, storedPart: null — пачка ещё не выбрана.
+function driverWindow({ storedPart = "12", preentered = false } = {}) {
   const calls = [], messages = [], nodes = new Map();
   let html = "";
   const forms = new Map();
@@ -25,10 +26,11 @@ function driverWindow() {
   };
   const batch = { id: 7, series: SERIES, number_width: 6, parts: [
     { id: 12, part_no: 1, number_from: 501, number_to: 1000, free_count: 499, issued_count: 1 },
+    { id: 13, part_no: 2, number_from: 1001, number_to: 1500, free_count: 500, issued_count: 0 },
   ] };
   const context = vm.createContext({
     URLSearchParams, console,
-    window: { localStorage: { getItem: () => "12", setItem() {}, removeItem() {} } },
+    window: { localStorage: { getItem: () => storedPart, setItem() {}, removeItem() {} } },
     document: { getElementById: (id) => nodes.get(id), querySelectorAll: () => [] },
     appState: { auth: { userId: 5 } },
     data: { documentTemplatesLoaded: true },
@@ -45,7 +47,7 @@ function driverWindow() {
     resolveDriverPrintBlankType: () => "driver_medical_certificate",
     getStoredDriverPrintSeries: () => SERIES, setStoredDriverPrintSeries() {},
     isCertificatePrintSeries: () => false, isNumberedCertificatePrintType: () => false,
-    isPreenteredBlankSeries: () => false, isPreenteredBlankFlow: () => false,
+    isPreenteredBlankSeries: () => false, isPreenteredBlankFlow: () => preentered,
     canAutoCreateChairmanBlankSeries: () => false,
     resolveNumberedCertificateLookupSeries: normalize,
     getNumberedCertificateDisplaySeries: normalize,
@@ -54,12 +56,15 @@ function driverWindow() {
     renderPrintCenterContext: (name) => `<strong>${name}</strong>`,
     humanizeApiError: (error) => error.message,
     showToast: (message) => messages.push(message),
+    refreshDocumentWorkflowState: async () => {},
     apiRequest: async (path) => {
       calls.push(path);
       const url = new URL(path, "http://test");
       if (url.pathname === "/blanks/series") return [{ series: SERIES, free_count: 499 }];
       if (url.pathname === "/blanks/batches") return [batch];
-      if (url.pathname === "/blanks/forms/next") return form(501, "000501");
+      if (url.pathname === "/blanks/forms/next") {
+        return url.searchParams.get("batch_part_id") === "13" ? form(1001, "001001") : form(501, "000501");
+      }
       if (url.pathname === "/blanks/forms/exact") {
         const number = url.searchParams.get("number");
         if (number === "000999") throw new Error("Бланк с указанными серией и номером не найден");
@@ -67,6 +72,8 @@ function driverWindow() {
       }
       const pick = url.pathname.match(/^\/blanks\/forms\/(\d+)\/manual-pick$/);
       if (pick) return forms.get(Number(pick[1]));
+      const spoil = url.pathname.match(/^\/blanks\/forms\/(\d+)\/spoil$/);
+      if (spoil) return { ...forms.get(Number(spoil[1])), status: "spoiled" };
       throw new Error(`Unexpected request ${path}`);
     },
     openActionModal(_title, content) {
@@ -98,8 +105,9 @@ function driverWindow() {
     input.handlers.input({ target: input });
   };
   const click = (id) => nodes.get(id).handlers.click();
+  const choosePack = (value) => nodes.get("driverBatchPart").handlers.change({ target: { value } });
   const requests = (pathname) => calls.filter((path) => new URL(path, "http://test").pathname === pathname);
-  return { context, calls, messages, html: () => html, number, type, click, requests };
+  return { context, calls, messages, html: () => html, number, type, click, choosePack, requests };
 }
 
 test("в окне печати нет полей «Серия, номер, дата первоначального бланка»", async () => {
@@ -130,11 +138,109 @@ test("«Найти номер» проверяет вписанный вручн
   assert.equal(w.requests("/blanks/forms/next").length, 0);
   const exact = new URL(w.requests("/blanks/forms/exact")[0], "http://test");
   assert.equal(exact.searchParams.get("number"), "000700");
-  assert.equal(exact.searchParams.get("batch_part_id"), "12");
+  assert.equal(exact.searchParams.has("batch_part_id"), false, "вписанный номер ищется без пачки");
   assert.deepEqual(w.requests("/blanks/forms/700/manual-pick"), ["/blanks/forms/700/manual-pick"]);
   assert.equal(w.number(), "000700");
   assert.match(w.html(), /data-driver-print-variant="driver_front" >/);
   assert.deepEqual(w.messages, ["Выбран бланк 41000700, номер записан в историю"]);
+});
+
+// Клиника, декабрь 2026: пачка не выбрана, оператор вписал номер со своего бланка и получил
+// «Выберите свою пачку бланков или «Без пачки»», а выбор не той пачки стирал номер.
+test("вписанный вручную номер проверяется без выбора пачки", async () => {
+  for (const button of ["driverPickManualNumber", "driverFindBlank"]) {
+    const w = driverWindow({ storedPart: null });
+    await w.context.openDriverPrintFlow();
+    assert.match(w.html(), /<option value="" selected>Выберите свою пачку<\/option>/);
+    assert.match(w.html(), /Номер, вписанный вручную, проверяется без пачки\./);
+    w.type("000700");
+    await w.click(button);
+    const exact = new URL(w.requests("/blanks/forms/exact")[0], "http://test");
+    assert.equal(exact.searchParams.get("number"), "000700");
+    assert.equal(exact.searchParams.has("batch_part_id"), false);
+    assert.equal(exact.searchParams.has("outside_parts"), false);
+    assert.deepEqual(w.requests("/blanks/forms/700/manual-pick"), ["/blanks/forms/700/manual-pick"]);
+    assert.equal(w.requests("/blanks/forms/next").length, 0);
+    assert.equal(w.number(), "000700");
+    assert.doesNotMatch(w.html(), /driver-print-classic__error/);
+    assert.match(w.html(), /data-driver-print-variant="driver_front" >/);
+    assert.deepEqual(w.messages, ["Выбран бланк 41000700, номер записан в историю"]);
+  }
+});
+
+test("смена пачки не стирает вписанный вручную номер ни до проверки, ни после", async () => {
+  const w = driverWindow({ storedPart: null });
+  await w.context.openDriverPrintFlow();
+  w.type("000700");
+  w.choosePack("13");
+  assert.equal(w.number(), "000700");
+  w.choosePack("12");
+  assert.equal(w.number(), "000700");
+  await w.click("driverPickManualNumber");
+  assert.equal(w.number(), "000700");
+  w.choosePack("13");
+  assert.equal(w.number(), "000700");
+  assert.match(w.html(), /data-driver-print-variant="driver_front" >/);
+  assert.equal(w.requests("/blanks/forms/next").length, 0);
+});
+
+test("смена пачки сбрасывает номер, который «Найти номер» взял из прежней пачки", async () => {
+  const w = driverWindow();
+  await w.context.openDriverPrintFlow();
+  await w.click("driverFindBlank");
+  assert.equal(w.number(), "000501");
+  w.choosePack("13");
+  assert.equal(w.number(), "");
+  assert.match(w.html(), /data-driver-print-variant="driver_front" disabled>/);
+  await w.click("driverFindBlank");
+  assert.equal(new URL(w.requests("/blanks/forms/next").at(-1), "http://test").searchParams.get("batch_part_id"), "13");
+  assert.equal(w.number(), "001001");
+});
+
+test("«Найти номер» без пачки и без номера просит выбрать пачку или вписать номер", async () => {
+  const w = driverWindow({ storedPart: null });
+  await w.context.openDriverPrintFlow();
+  await w.click("driverFindBlank");
+  assert.equal(w.requests("/blanks/forms/next").length, 0);
+  assert.match(w.html(), /driver-print-classic__error">Выберите свою пачку бланков либо впишите номер бланка вручную</);
+});
+
+test("окно, которое подбирает номер при открытии, без выбранной пачки открывается без ошибки", async () => {
+  const w = driverWindow({ storedPart: null, preentered: true });
+  await w.context.openDriverPrintFlow();
+  assert.equal(w.requests("/blanks/forms/next").length, 0);
+  assert.equal(w.number(), "");
+  assert.doesNotMatch(w.html(), /driver-print-classic__error/);
+
+  const chosen = driverWindow({ preentered: true });
+  await chosen.context.openDriverPrintFlow();
+  assert.equal(new URL(chosen.requests("/blanks/forms/next")[0], "http://test").searchParams.get("batch_part_id"), "12");
+  assert.equal(chosen.number(), "000501");
+});
+
+test("бракованный бланк: без пачки следующий номер вписывают, с пачкой он подбирается из неё", async () => {
+  const w = driverWindow({ storedPart: null });
+  await w.context.openDriverPrintFlow();
+  w.type("000700");
+  await w.click("driverPickManualNumber");
+  await w.click("driverReplaceSpoiledBlank");
+  assert.deepEqual(w.requests("/blanks/forms/700/spoil"), ["/blanks/forms/700/spoil"]);
+  assert.equal(w.requests("/blanks/forms/next").length, 0);
+  assert.equal(w.number(), "");
+  assert.match(
+    w.html(),
+    /driver-print-classic__error">Бланк 41000700 списан\. Впишите номер следующего бланка или выберите свою пачку и нажмите «Найти номер»\.</,
+  );
+
+  const packed = driverWindow();
+  await packed.context.openDriverPrintFlow();
+  packed.type("000700");
+  await packed.click("driverPickManualNumber");
+  await packed.click("driverReplaceSpoiledBlank");
+  assert.deepEqual(packed.requests("/blanks/forms/700/spoil"), ["/blanks/forms/700/spoil"]);
+  assert.equal(new URL(packed.requests("/blanks/forms/next")[0], "http://test").searchParams.get("batch_part_id"), "12");
+  assert.equal(packed.number(), "000501");
+  assert.doesNotMatch(packed.html(), /driver-print-classic__error/);
 });
 
 test("без вписанного номера «Найти номер» подбирает первый свободный из пачки", async () => {
@@ -152,7 +258,7 @@ test("без вписанного номера «Найти номер» под�
   }
 });
 
-test("номер, которого нет в пачке, остаётся в поле с ошибкой после «Найти» и «Проверить»", async () => {
+test("ненайденный номер остаётся в поле с ошибкой после «Найти» и «Проверить»", async () => {
   for (const button of ["driverFindBlank", "driverPickManualNumber"]) {
     const w = driverWindow();
     await w.context.openDriverPrintFlow();
