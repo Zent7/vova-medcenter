@@ -3869,6 +3869,7 @@ function renderDocumentTargetWindow(targetWindow, options = {}) {
     officeAppName = "",
     officeUrl = "",
     error = false,
+    autoCloseSeconds = 0,
   } = options;
   const actions =
     fileUrl || officeUrl
@@ -3878,6 +3879,11 @@ function renderDocumentTargetWindow(targetWindow, options = {}) {
           ${fileUrl ? `<a href="${escapeHtml(fileUrl)}">Скачать документ</a>` : ""}
         </div>
         ${officeUrl ? `<p class="hint">Если ${escapeHtml(officeAppName)} не открылся автоматически, нажмите кнопку выше.</p>` : ""}
+        ${
+          autoCloseSeconds > 0
+            ? `<p class="hint" id="document-tab-autoclose">Эта вкладка закроется сама через ${autoCloseSeconds} с. <button type="button" id="document-tab-keep-open">Оставить открытой</button></p>`
+            : ""
+        }
       `
       : "";
   try {
@@ -3898,6 +3904,7 @@ function renderDocumentTargetWindow(targetWindow, options = {}) {
     a { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; padding: 0 18px; border: 1px solid #c8d1da; border-radius: 10px; color: #243746; text-decoration: none; font-weight: 600; }
     a.primary { border-color: #147d64; background: #147d64; color: #fff; }
     .hint { margin-top: 18px; font-size: 14px; color: #6f7d89; }
+    .hint button { margin-left: 6px; padding: 4px 10px; border: 1px solid #c8d1da; border-radius: 8px; background: #fff; color: #243746; font: inherit; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -3934,6 +3941,38 @@ function showDocumentTargetError(targetWindow, message) {
   });
 }
 
+// Сколько живёт вкладка «Документ готов» после запуска Word/Excel. Документ уже открыт в программе,
+// вкладка больше не нужна, а за день их набиралось по сотне. Запаса хватает, чтобы ответить на вопрос
+// браузера «Открыть приложение Microsoft Word?», если галочка «Всегда разрешать» не стоит.
+const OFFICE_DOCUMENT_TAB_CLOSE_SECONDS = 8;
+
+// Закрывает вкладку документа через заданное время и возвращает сотрудника на рабочую вкладку.
+// Кнопка «Оставить открытой» на самой вкладке отменяет закрытие.
+function scheduleDocumentTargetWindowClose(targetWindow, seconds = OFFICE_DOCUMENT_TAB_CLOSE_SECONDS) {
+  if (!targetWindow || targetWindow.closed) return null;
+  let timerId = null;
+  try {
+    const keepOpenButton = targetWindow.document?.getElementById?.("document-tab-keep-open");
+    keepOpenButton?.addEventListener("click", () => {
+      window.clearTimeout(timerId);
+      const notice = targetWindow.document.getElementById("document-tab-autoclose");
+      if (notice) notice.textContent = "Вкладка останется открытой.";
+    });
+  } catch (error) {
+    console.warn("Не удалось подключить кнопку «Оставить открытой»", error);
+  }
+  timerId = window.setTimeout(() => {
+    if (targetWindow.closed) return;
+    try {
+      targetWindow.close();
+      window.focus?.();
+    } catch (error) {
+      console.warn("Не удалось закрыть вкладку документа", error);
+    }
+  }, seconds * 1000);
+  return timerId;
+}
+
 function openDocumentFileUrl(fileUrl, documentItem = null, targetWindow = null) {
   const fileName = documentItem?.fileName || documentItem?.file_name || fileUrl;
   const officeDocument = getOfficeDocumentTarget(fileName, fileUrl);
@@ -3946,9 +3985,13 @@ function openDocumentFileUrl(fileUrl, documentItem = null, targetWindow = null) 
         fileUrl,
         officeAppName: officeDocument.appName,
         officeUrl: destinationUrl,
+        autoCloseSeconds: OFFICE_DOCUMENT_TAB_CLOSE_SECONDS,
       });
     }
     targetWindow.location.href = destinationUrl;
+    if (officeDocument) {
+      scheduleDocumentTargetWindowClose(targetWindow);
+    }
     return true;
   }
   window.location.href = destinationUrl;
