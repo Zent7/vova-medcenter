@@ -283,6 +283,33 @@ def _split_address(address: str) -> dict[str, str]:
     return result
 
 
+# Район уже назван районом (или это округ, поселение): слово «район» не нужно.
+_DISTRICT_WORD_PRESENT = re.compile(r"(?<!микро)район|р-н|округ|поселени", re.IGNORECASE)
+
+
+def _address_with_district_word(address: str, parts: dict[str, str] | None = None) -> str:
+    """«…, Московский, Санкт-Петербург, пр. …» → «…, Московский район, …».
+
+    В договоре и справках адрес печатается строкой, как его сохранила карточка,
+    а район там часто вписан без слова «район». Слово добавляется, только когда
+    в адресе есть улица или дом: без них район угадан лишь по месту в строке.
+    """
+    parts = parts if parts is not None else _split_address(address)
+    district = parts.get("district", "").strip()
+    if not district or _DISTRICT_WORD_PRESENT.search(district):
+        return address
+    if not (parts.get("street") or parts.get("house")):
+        return address
+    if district in (parts.get("subject", ""), parts.get("city", "")):
+        return address
+    pieces = (address or "").split(",")
+    for index, piece in enumerate(pieces):
+        if index and piece.strip() == district:
+            pieces[index] = piece.replace(district, f"{district} район")
+            return ",".join(pieces)
+    return address
+
+
 def _status(value: str | None) -> str:
     return {
         "draft": "Черновик",
@@ -372,6 +399,7 @@ def build_document_context(
     first_middle = " ".join(part for part in [client.first_name, client.middle_name] if part).strip()
     address = client.registration_text or client.address_text or ""
     address_parts = _split_address(address)
+    address = _address_with_district_word(address, address_parts)
     services = ", ".join(name for name in (service_names or []) if name) or "Базовая услуга"
     visit_date = _date(encounter.encounter_date) if encounter else ""
     pool_valid_until = (

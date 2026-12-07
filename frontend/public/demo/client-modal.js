@@ -287,6 +287,14 @@ function withClientAddressMarker(value, marker, kind) {
   return `${marker} ${text}`;
 }
 
+// «Московский» → «Московский район»: в договоре адрес печатается строкой, как его
+// сохранила карточка. Округ, поселение и уже названный район не трогаем.
+function withClientDistrictWord(value) {
+  const text = String(value || "").trim();
+  if (!text || /(?<!микро)район|р-н|округ|поселени/i.test(text)) return text;
+  return `${text} район`;
+}
+
 function stripClientAddressMarker(kind, part) {
   return String(part || "").replace(new RegExp(CLIENT_ADDRESS_MARKERS[kind].source, "gi"), "").trim();
 }
@@ -1961,7 +1969,7 @@ function openClientModal(clientId = null, options = {}) {
       const addressText = [
         formData.get("country"),
         formData.get("subject"),
-        formData.get("district"),
+        withClientDistrictWord(formData.get("district")),
         formData.get("city"),
         streetValue,
         withClientAddressMarker(formData.get("house"), "д.", "house"),
