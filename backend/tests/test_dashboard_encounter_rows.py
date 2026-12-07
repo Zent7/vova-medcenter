@@ -168,6 +168,35 @@ class DashboardEncounterRowsTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0].encounter_id, 10)
 
+    def test_service_filter_keeps_only_encounters_with_that_service(self):
+        rows = self._rows(service_ids=[3])
+
+        # Только обращение с услугой C; клиент без обращений и обращение
+        # с другими услугами в список не попадают.
+        self.assertEqual([row.encounter_id for row in rows], [11])
+        self.assertEqual(rows[0].services, ["Service C"])
+
+    def test_service_filter_lists_every_service_of_a_matching_encounter(self):
+        rows = self._rows(service_ids=[1])
+
+        # Удалённое обращение 12 с той же услугой не показывается.
+        self.assertEqual([row.encounter_id for row in rows], [10])
+        self.assertEqual(rows[0].services, ["Service A", "Service B"])
+
+    def test_service_filter_accepts_several_services_and_combines_with_dates(self):
+        rows = self._rows(service_ids=[1, 3])
+        self.assertEqual([row.encounter_id for row in rows], [11, 10])
+
+        dated_rows = self._rows(
+            service_ids=[1, 3],
+            encounter_date_from=date(2026, 7, 1),
+            encounter_date_to=date(2026, 7, 1),
+        )
+        self.assertEqual([row.encounter_id for row in dated_rows], [10])
+
+    def test_service_filter_with_unknown_service_returns_nothing(self):
+        self.assertEqual(self._rows(service_ids=[999]), [])
+
 
 if __name__ == "__main__":
     unittest.main()

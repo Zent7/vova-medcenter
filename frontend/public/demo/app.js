@@ -47,6 +47,8 @@ const appState = {
   clientEncounterDateFrom: "",
   clientEncounterDateTo: "",
   clientPeriodFilterApplied: false,
+  // Фильтр журнала по услуге: id услуги из каталога или "" — все услуги.
+  clientServiceFilter: "",
   serviceGroupFilter: "all",
   visitServiceGroupFilter: "all",
   visitServiceSearch: "",
@@ -1364,6 +1366,9 @@ function applyPersistedDemoState() {
     appState.clientEncounterDateFrom = "";
     appState.clientEncounterDateTo = "";
   }
+  appState.clientServiceFilter = /^\d+$/.test(String(savedAppState.clientServiceFilter || ""))
+    ? String(savedAppState.clientServiceFilter)
+    : "";
   if (Number.isFinite(savedAppState.dashboardPage) && savedAppState.dashboardPage > 0) {
     appState.dashboardPage = savedAppState.dashboardPage;
   }
@@ -1457,6 +1462,7 @@ function persistDemoState() {
         clientEncounterDateFrom: appState.clientEncounterDateFrom,
         clientEncounterDateTo: appState.clientEncounterDateTo,
         clientPeriodFilterApplied: appState.clientPeriodFilterApplied,
+        clientServiceFilter: appState.clientServiceFilter,
         dashboardPage: appState.dashboardPage,
         serviceGroupFilter: appState.serviceGroupFilter,
         visitServiceGroupFilter: appState.visitServiceGroupFilter,
@@ -6511,11 +6517,57 @@ function getDashboardEncounterDateRange() {
   };
 }
 
+function getDashboardServiceFilterId() {
+  const value = String(appState.clientServiceFilter || "").trim();
+  return /^\d+$/.test(value) ? value : "";
+}
+
+// Список услуг для фильтра журнала: все услуги каталога по алфавиту, включая
+// отключённые — у старых обращений они остаются. Выбранная услуга, которой ещё
+// нет в загруженном каталоге, держится в списке, чтобы выбор не пропадал.
+function renderDashboardServiceFilterOptions() {
+  const selectedId = getDashboardServiceFilterId();
+  const seen = new Set();
+  const services = (Array.isArray(data.serverServices) ? data.serverServices : [])
+    .map((service) => ({ id: getServiceToken(service), name: String(service?.name || "").trim(), isActive: service?.isActive !== false }))
+    .filter((service) => /^\d+$/.test(service.id) && service.name && !seen.has(service.id) && seen.add(service.id))
+    .sort((left, right) => left.name.localeCompare(right.name, "ru"));
+  const options = [`<option value="">Все услуги</option>`];
+  if (selectedId && !seen.has(selectedId)) {
+    options.push(`<option value="${escapeHtml(selectedId)}" selected>Услуга №${escapeHtml(selectedId)}</option>`);
+  }
+  services.forEach((service) => {
+    const label = service.isActive ? service.name : `${service.name} (отключена)`;
+    options.push(
+      `<option value="${escapeHtml(service.id)}"${service.id === selectedId ? " selected" : ""}>${escapeHtml(label)}</option>`,
+    );
+  });
+  return options.join("");
+}
+
+// Фильтр по услуге стоит в заголовке столбца «Категории и условия допуска»:
+// там видно, какая услуга у человека (ЛМК, справка водителя и т. д.).
+function renderDashboardServiceFilter() {
+  const active = Boolean(getDashboardServiceFilterId());
+  return `
+    <select
+      id="clientServiceFilterSelect"
+      class="journal-service-filter${active ? " journal-service-filter--active" : ""}"
+      aria-label="Фильтр по услуге"
+      title="Показать только обращения с этой услугой, например только ЛМК"
+    >
+      ${renderDashboardServiceFilterOptions()}
+    </select>
+  `;
+}
+
 function buildDashboardEncounterRowsUrl(search, { encounterDateFrom = "", encounterDateTo = "" } = {}) {
   const params = new URLSearchParams({ limit: String(DASHBOARD_CLIENT_LOAD_LIMIT) });
   if (search) params.set("search", search);
   if (encounterDateFrom) params.set("encounter_date_from", encounterDateFrom);
   if (encounterDateTo) params.set("encounter_date_to", encounterDateTo);
+  const serviceFilterId = getDashboardServiceFilterId();
+  if (serviceFilterId) params.append("service_ids", serviceFilterId);
   getClientBaseCenterIds().forEach((centerId) => params.append("center_ids", String(centerId)));
   return `${API_BASE_URL}/dashboard/encounter-rows?${params.toString()}`;
 }
@@ -6691,6 +6743,7 @@ function resetDashboardClientSelection() {
   appState.clientEncounterDateFrom = "";
   appState.clientEncounterDateTo = "";
   appState.clientPeriodFilterApplied = false;
+  appState.clientServiceFilter = "";
   appState.dashboardPage = 1;
   appState.selectedClientId = null;
   appState.selectedEncounterId = null;
@@ -7367,8 +7420,9 @@ function renderSketchHome() {
       ${excelColumns
         .map(
           (column, index) => `
-            <span class="sketch-head-cell sketch-head-cell--resizable">
+            <span class="sketch-head-cell sketch-head-cell--resizable${columnKeys[index] === "category" ? " sketch-head-cell--service-filter" : ""}">
               <span>${column}</span>
+              ${columnKeys[index] === "category" ? renderDashboardServiceFilter() : ""}
               <button class="col-resize-handle" data-resize-col="${columnKeys[index]}" aria-label="Изменить ширину столбца ${column}"></button>
             </span>
           `,
@@ -14082,6 +14136,20 @@ function bindContentEvents() {
     });
   }
 
+  const clientServiceFilterSelect = document.getElementById("clientServiceFilterSelect");
+  if (clientServiceFilterSelect) {
+    clientServiceFilterSelect.addEventListener("change", (event) => {
+      const value = String(event.target.value || "");
+      appState.clientServiceFilter = /^\d+$/.test(value) ? value : "";
+      appState.dashboardPage = 1;
+      appState.selectedClientId = null;
+      appState.selectedEncounterId = null;
+      appState.activeVisitId = null;
+      persistDemoState();
+      scheduleClientSearch(appState.clientSearch || "");
+    });
+  }
+
   const clearClientPeriodFilterButton = document.getElementById("clearClientPeriodFilterButton");
   if (clearClientPeriodFilterButton) {
     clearClientPeriodFilterButton.addEventListener("click", () => {
@@ -14089,6 +14157,7 @@ function bindContentEvents() {
       appState.clientEncounterDateFrom = "";
       appState.clientEncounterDateTo = "";
       appState.clientPeriodFilterApplied = false;
+      appState.clientServiceFilter = "";
       appState.dashboardPage = 1;
       appState.selectedClientId = null;
       appState.selectedEncounterId = null;

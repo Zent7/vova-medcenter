@@ -67,6 +67,7 @@ def get_dashboard_encounter_rows(
     encounter_date_from: Annotated[date | None, Query()] = None,
     encounter_date_to: Annotated[date | None, Query()] = None,
     center_ids: Annotated[list[int] | None, Query()] = None,
+    service_ids: Annotated[list[int] | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
     db: Session = Depends(get_db),
@@ -81,6 +82,10 @@ def get_dashboard_encounter_rows(
     ``center_ids`` limits the journal to the client bases of those centers: only
     their clients, and of those clients only the encounters made in those
     centers. A client whose encounters are all elsewhere stays as an empty row.
+
+    ``service_ids`` keeps only the encounters that include at least one of
+    those services (for example only the ЛМК encounters); clients without
+    such an encounter are not listed at all.
     """
 
     active_encounter_join = and_(
@@ -108,6 +113,13 @@ def get_dashboard_encounter_rows(
         query = query.where(Encounter.encounter_date >= range_from)
     if range_to is not None:
         query = query.where(Encounter.encounter_date <= range_to)
+
+    if service_ids:
+        query = query.where(
+            Encounter.id.in_(
+                select(EncounterService.encounter_id).where(EncounterService.service_id.in_(service_ids))
+            )
+        )
 
     query = query.order_by(
         case((Encounter.id.is_(None), 1), else_=0).asc(),

@@ -2741,6 +2741,35 @@ body[data-page="blanks"] .blanks-page__actions {
   padding-right: 12px !important;
 }
 
+.sketch-table__grid--head > .sketch-head-cell--service-filter {
+  flex-direction: column;
+  gap: 4px;
+}
+
+.journal-service-filter {
+  width: 100%;
+  min-width: 0;
+  min-height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #ffffff;
+  color: var(--text);
+  padding: 2px 4px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: none;
+  cursor: pointer;
+}
+
+.journal-service-filter--active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--accent);
+  color: var(--accent-deep);
+  font-weight: 700;
+}
+
 .encounter-date-filter-button {
   position: relative;
   z-index: 1;
