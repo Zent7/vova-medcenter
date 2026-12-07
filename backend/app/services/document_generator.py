@@ -3611,7 +3611,7 @@ def _fill_new_lmk_xls_sheet(
         for part in [context.get("FirstName", ""), context.get("MiddleName", "")]
         if part
     )
-    address_line = context.get("AddressCalc", "")
+    address_line = _lmk_address(context.get("AddressCalc", ""))
     city = context.get("CityCalc", "").strip()
     if city and address_line:
         city_match = re.search(
@@ -5752,6 +5752,26 @@ def _template_file_names(template: DocumentTemplate) -> set[str]:
     }
 
 
+# В шаблонах ЛМК корпус пишется одной буквой: «24 корпус 2» → «24 к. 2».
+_LMK_BUILDING_WORD = re.compile(r"(?<![\w])(?:корпус|корп)(?![\w])\.?", re.IGNORECASE)
+LMK_ADDRESS_CONTEXT_KEYS = ("AddressCalc", "AddressEndCalc")
+
+
+def _lmk_address(address: str) -> str:
+    """Адрес для ЛМК: слово «корпус» («корп.») заменено буквой «к.»."""
+    return _LMK_BUILDING_WORD.sub("к.", address or "")
+
+
+def _is_lmk_template(template: DocumentTemplate) -> bool:
+    return any("лмк" in name for name in _template_file_names(template))
+
+
+def _lmk_context_overrides(template: DocumentTemplate, context: dict[str, str]) -> dict[str, str]:
+    if not _is_lmk_template(template):
+        return {}
+    return {key: _lmk_address(context[key]) for key in LMK_ADDRESS_CONTEXT_KEYS if context.get(key)}
+
+
 def _chairman_certificate_date_context_overrides(
     template: DocumentTemplate,
     exams: list[DoctorExam],
@@ -6761,6 +6781,7 @@ def generate_document(
         context.update(_pool_doctor_context_overrides(template, document_exams, context))
         context.update(_gto_context_overrides(template, document_exams, context))
         context.update(_ekg_context_overrides(template, document_exams, context))
+        context.update(_lmk_context_overrides(template, context))
         context.setdefault("CertificateNumber", "")
         sequential_number = ""
         if blank_form is not None:
