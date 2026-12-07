@@ -149,5 +149,5 @@ test("обновление запускается по таймеру, а на �
   assert.match(appSource, /id="refreshDashboardButton"[^>]*>Обновить</);
   assert.match(appSource, /getElementById\("refreshDashboardButton"\)\?\.addEventListener\("click", \(\) => \{\s*void loadClientsFromBackend\(appState\.clientSearch\);/);
   assert.match(extractFunction("loadClientsFromBackend"), /dashboardRowsSnapshot = \{ url, text: responseText \}/);
-  assert.match(indexSource, /app\.js\?v=20261207-dashboard-auto-refresh-v1/);
+  assert.match(indexSource, /app\.js\?v=20261207-[\w-]+/);
 });

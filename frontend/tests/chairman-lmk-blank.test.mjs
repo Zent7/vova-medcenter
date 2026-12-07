@@ -125,3 +125,19 @@ test("LMK print menu can release an issued blank back to the stock", () => {
   assert.match(releaseSource, /\/blanks\/forms\/\$\{Number\(currentBlank\.id\)\}\/release/);
   assert.match(releaseSource, /selectedPrintBlanks\.delete\(series\)/);
 });
+
+// Клиника, декабрь 2026: в обращении ЛМК окно печати председателя показывает
+// только типографский бланк ЛМК, документы профосмотра (29Н) — только в профосмотре.
+test("LMK visit print menu shows only the LMK book block", () => {
+  const menuSource = sourceBetween(
+    "const openChairmanPrintMenu = () =>",
+    "const runChairmanPrint = async",
+  );
+  assert.match(menuSource, /const showProfDocuments = getChairmanFormConfigForVisit\(visit\)\.type !== "lmk";/);
+  const profBlock = menuSource.slice(menuSource.indexOf("${showProfDocuments ? `"));
+  assert.ok(menuSource.includes("${showProfDocuments ? `"), "блок профосмотра не зависит от типа обращения");
+  assert.ok(menuSource.indexOf("${showProfDocuments ? `") > menuSource.indexOf('data-chairman-print-menu-kind="lmk_title"'));
+  for (const kind of ["lmk_certificate", "prof_conclusion", "prof_ambulatory_extract", "prof_ambulatory"]) {
+    assert.ok(profBlock.slice(0, profBlock.indexOf('` : ""}')).includes(`data-chairman-print-menu-kind="${kind}"`), `${kind} вне блока профосмотра`);
+  }
+});

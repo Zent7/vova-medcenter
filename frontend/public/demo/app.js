@@ -15103,6 +15103,9 @@ function bindContentEvents() {
       let refreshChairmanBatchControls = () => {};
       const certificatePrintGroup = CHAIRMAN_CERTIFICATE_PRINT_GROUPS.get(getChairmanFormConfigForVisit(visit).type) || null;
       const certificateTemplateMenu = Boolean(certificatePrintGroup);
+      // В обращении ЛМК окно печати показывает только типографский бланк ЛМК:
+      // документы профосмотра (29Н) остаются в окне печати профосмотра.
+      const showProfDocuments = getChairmanFormConfigForVisit(visit).type !== "lmk";
       let selectedCertificateType = certificatePrintGroup?.currentType || "";
       let selectedCertificateSeries = getChairmanCertificatePrintSeries(selectedCertificateType, client);
       let selectedBlankSeries = "ЛМК";
@@ -15200,6 +15203,7 @@ function bindContentEvents() {
               <button type="button" class="driver-print-classic__button chairman-print-results__wide chairman-print-results__book" data-chairman-print-menu-kind="lmk_title">Личная медицинская книжка</button>
             </div>
 
+            ${showProfDocuments ? `
             <div class="chairman-print-results__section chairman-print-results__section--automatic">
               <div class="driver-print-classic__caption">Документы профосмотра — номер присваивается автоматически:</div>
               <div class="driver-print-classic__lookup chairman-print-results__auto-lookup">
@@ -15215,6 +15219,7 @@ function bindContentEvents() {
             <button type="button" class="driver-print-classic__button chairman-print-results__wide" data-chairman-print-menu-kind="prof_ambulatory_extract">Выписка из амбулаторной карты</button>
             <button type="button" class="driver-print-classic__button chairman-print-results__wide" data-chairman-print-menu-kind="prof_ambulatory">Амб. Карта 25У</button>
             <button type="button" class="driver-print-classic__button chairman-print-results__wide chairman-print-results__wide--right" disabled>Результат ЭКГ</button>
+            ` : ""}
           </div>
         `,
         "modal--driver-print",
