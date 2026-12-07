@@ -17,7 +17,7 @@ from app.db.base import Base  # noqa: E402
 from app.models.client import Client  # noqa: E402
 from app.models.document_template import DocumentTemplate  # noqa: E402
 from app.models.generated_document import GeneratedDocument  # noqa: E402
-from app.services.document_generator import generate_document  # noqa: E402
+from app.services.document_generator import generate_document, generate_miac_xml_for_blank  # noqa: E402
 from app.models.blank_form import (  # noqa: E402
     BLANK_STATUS_ISSUED,
     BLANK_TYPE_DRIVER_MEDICAL_CERTIFICATE,
@@ -305,7 +305,52 @@ class XmlDayBuildTests(XmlExportsTests):
 
         files = sorted((self.storage_dir / "xml" / "2026-09-22").iterdir())
         self.assertEqual(len(files), 1)
+        self.assertEqual(files[0].name, "0000001.xml")
         self.assertIn("0000001", files[0].read_text(encoding="utf-8"))
+
+    def test_regenerated_blank_xml_replaces_file_with_same_number(self):
+        issued_at = datetime(2026, 9, 22, 9, tzinfo=timezone.utc)
+        output_dir = self.storage_dir / "xml" / "2026-09-22"
+        with self.session() as db:
+            template = self.add_driver_xml_template(db)
+            client, blank = self.build_day_fixture(db, issued_at=issued_at)
+            db.commit()
+
+            first = generate_miac_xml_for_blank(db, template=template, blank_form=blank, output_dir=output_dir)
+            db.commit()
+            client.last_name = "Петров"
+            second = generate_miac_xml_for_blank(db, template=template, blank_form=blank, output_dir=output_dir)
+            db.commit()
+
+            self.assertEqual(first.file_name, "0000001.xml")
+            self.assertEqual(second.file_name, "0000001.xml")
+            self.assertIsNotNone(first.file_deleted_at)
+            self.assertIsNone(second.file_deleted_at)
+            day = next(item for item in list_xml_export_days(db) if item.date == "2026-09-22")
+            self.assertEqual(day.total_count, 1)
+            self.assertEqual(day.available_count, 1)
+
+        files = sorted(output_dir.iterdir())
+        self.assertEqual([path.name for path in files], ["0000001.xml"])
+        self.assertIn("<mb:surname>Петров</mb:surname>", files[0].read_text(encoding="utf-8"))
+
+    def test_other_blank_with_same_number_gets_its_own_file(self):
+        issued_at = datetime(2026, 9, 22, 9, tzinfo=timezone.utc)
+        output_dir = self.storage_dir / "xml" / "2026-09-22"
+        with self.session() as db:
+            template = self.add_driver_xml_template(db)
+            _, first_blank = self.build_day_fixture(db, issued_at=issued_at)
+            _, second_blank = self.build_day_fixture(db, issued_at=issued_at, patient_number=2, last_name="Петров")
+            db.commit()
+            first = generate_miac_xml_for_blank(db, template=template, blank_form=first_blank, output_dir=output_dir)
+            db.commit()
+            second_blank.full_number = first_blank.full_number
+            second = generate_miac_xml_for_blank(db, template=template, blank_form=second_blank, output_dir=output_dir)
+            db.commit()
+
+            self.assertEqual(first.file_name, "0000001.xml")
+            self.assertEqual(second.file_name, f"0000001_{second_blank.id}.xml")
+            self.assertIsNone(first.file_deleted_at)
 
     def test_tractor_certificate_is_not_sent_to_miac(self):
         # У 071у своя нумерация бланков: в XML МИАЦ за день попадает только водительская.

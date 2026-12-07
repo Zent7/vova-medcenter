@@ -474,6 +474,8 @@ class MiacBlankReuseTests(unittest.TestCase):
 
                     self.assertEqual(blank.status, BLANK_STATUS_ISSUED)
                     self.assertEqual(result.blank_number, "ГИМС0000001")
+                    self.assertEqual(result.output_file_name, "ГИМС0000001.xml")
+                    self.assertEqual(Path(result.output_file_path).name, "ГИМС0000001.xml")
                     root = ET.parse(result.output_file_path).getroot()
                     ns = {"mb": MIAC_NS}
                     self.assertEqual(root.findtext("mb:blankInfo/mb:id", namespaces=ns), "ГИМС0000001")

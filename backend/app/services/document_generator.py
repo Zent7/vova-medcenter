@@ -1261,6 +1261,46 @@ def miac_xml_templates_by_blank_type(db: Session) -> dict[str, DocumentTemplate]
     return templates
 
 
+MIAC_XML_REPLACED_REASON = "rebuilt"
+_UNSAFE_FILE_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f\s]+')
+
+
+def _miac_xml_file_stem(blank_form: BlankForm) -> str:
+    stem = _UNSAFE_FILE_NAME_CHARS.sub("_", str(blank_form.full_number or "")).strip("._")
+    return stem or f"blank_{blank_form.id}"
+
+
+def _publish_miac_xml_by_blank_number(db: Session, source_path: Path, blank_form: BlankForm) -> Path:
+    """Переносит готовый XML МИАЦ в файл с именем по номеру бланка: «<номер>.xml».
+
+    Перепечатка того же бланка заменяет его прошлый файл: прежняя запись
+    помечается заменённой, и в выгрузке остаётся один, последний, файл бланка.
+    Если имя уже занято другим бланком с тем же номером (другой тип или центр),
+    к имени добавляется id бланка.
+    """
+
+    stem = _miac_xml_file_stem(blank_form)
+    candidates = [source_path.parent / f"{stem}.xml", source_path.parent / f"{stem}_{blank_form.id}.xml"]
+    for target in candidates:
+        resolved = str(target.resolve())
+        holders = db.execute(
+            select(GeneratedDocument).where(
+                GeneratedDocument.file_path == resolved,
+                GeneratedDocument.file_deleted_at.is_(None),
+            )
+        ).scalars().all()
+        if any(holder.blank_form_id != blank_form.id for holder in holders):
+            continue
+        source_path.replace(target)
+        now = datetime.now(ZoneInfo("UTC"))
+        for holder in holders:
+            holder.file_deleted_at = now
+            holder.file_delete_reason = MIAC_XML_REPLACED_REASON
+            db.add(holder)
+        return target
+    return source_path
+
+
 def generate_miac_xml_for_blank(
     db: Session,
     *,
@@ -1304,6 +1344,8 @@ def generate_miac_xml_for_blank(
     except Exception:
         output_path.unlink(missing_ok=True)
         raise
+    output_path = _publish_miac_xml_by_blank_number(db, output_path, blank_form)
+    output_file_name = output_path.name
 
     generated_document = GeneratedDocument(
         encounter_id=encounter.id,
@@ -6732,6 +6774,10 @@ def generate_document(
             )
         else:
             shutil.copy2(template_path, output_path)
+
+        if template.template_type == "xml" and miac_xml_kind is not None and blank_form is not None:
+            output_path = _publish_miac_xml_by_blank_number(db, output_path, blank_form)
+            output_file_name = output_path.name
 
         document_number = (
             blank_form.full_number
