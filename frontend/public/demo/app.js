@@ -9102,9 +9102,9 @@ function splitClientAddressParts(client) {
     .filter(Boolean);
   const isCountryPart = (part) => /^(россия|рф|российская федерация)$/i.test(String(part || "").replace(/\./g, "").trim());
   const hasSubjectMarker = (part) => /обл\.?|область|край|респ\.?|республика|автоном|ао\b|округ|санкт-петербург|спб|москва|севастополь/i.test(part);
-  const hasDistrictMarker = (part) => /район|р-н/i.test(part);
+  const hasDistrictMarker = (part) => /(?<!микро)район|р-н/i.test(part);
   const hasCityMarker = (part) => /(^|\s)(г\.|гор\.|город)\s*|санкт-петербург|спб|москва|севастополь/i.test(part);
-  const hasStreetMarker = (part) => /(^|\s)(ул\.|улица|пр-?кт|просп\.?|проспект|пер\.|переулок|наб\.|шоссе|б-р|бул\.?|бульвар)\s*/i.test(part);
+  const hasStreetMarker = (part) => /(^|\s)(ул\.|улица|пр-?кт|просп\.?|проспект|пер\.|переулок|наб\.|шоссе|б-р|бул\.?|бульвар|мкр\.?|микрорайон)\s*/i.test(part);
   const hasHouseMarker = (part) => /(^|\s)(д\.|дом)\s*/i.test(part);
   const hasBuildingMarker = (part) => /корпус|корп\.?|к\.\s*/i.test(part);
   const hasFlatMarker = (part) => /(^|\s)(кв\.|квартира)\s*/i.test(part);

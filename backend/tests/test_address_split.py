@@ -30,10 +30,18 @@ class SplitAddressTests(unittest.TestCase):
         self.assertEqual((parts["house"], parts["body"], parts["apartment"]), ("10", "", "5"))
 
     def test_street_types_from_the_customer_list_are_recognized(self):
-        for street in ("ул. Кирова", "улица Кирова", "пр. Кирова", "пр-кт Кирова", "проспект Кирова", "проезд Кирова", "бул. Кирова", "бульвар Кирова"):
+        for street in ("ул. Кирова", "улица Кирова", "пр. Кирова", "пр-кт Кирова", "проспект Кирова", "проезд Кирова", "бул. Кирова", "бульвар Кирова", "мкр. Кирова", "мкр Кирова", "микрорайон Кирова"):
             with self.subTest(street):
                 parts = _split_address(f"Ленинградская обл., г. Гатчина, {street}, д. 4")
                 self.assertEqual(parts["street"], street)
+
+    def test_microdistrict_is_a_street_not_a_district(self):
+        for street in ("мкр. Северный", "микрорайон Северный"):
+            with self.subTest(street):
+                parts = _split_address(f"Ленинградская обл., г. Гатчина, {street}, д. 4")
+                self.assertEqual((parts["district"], parts["street"]), ("", street))
+                parts = _split_address(f"Россия, Ленинградская область, Всеволожский район, Мурино, {street}, д. 10")
+                self.assertEqual((parts["district"], parts["street"], parts["house"]), ("Всеволожский район", street, "10"))
 
     def test_address_built_like_the_client_card_is_split_back_for_any_empty_part(self):
         """Карточка склеивает непустые части с приставками (client-modal.js); печать разбирает обратно."""

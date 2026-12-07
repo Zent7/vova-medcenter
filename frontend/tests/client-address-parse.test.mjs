@@ -73,6 +73,21 @@ test("тип улицы отделяется от названия только 
   assert.deepEqual({ ...context.splitStreet("ул.") }, { type: "", name: "ул." });
 });
 
+test("микрорайон — тип улицы, а не район", () => {
+  assert.deepEqual({ ...context.splitStreet("мкр. Северный") }, { type: "мкр.", name: "Северный" });
+  assert.equal(context.composeStreet("мкр.", "Северный"), "мкр. Северный");
+  assert.equal(context.composeStreet("мкр.", "микрорайон Северный"), "микрорайон Северный");
+  for (const street of ["мкр. Северный", "мкр Северный", "микрорайон Северный"]) {
+    const parsed = context.parse(`Россия, Ленинградская область, Всеволожский район, Мурино, ${street}, д. 10`);
+    assert.equal(parsed.street, street, street);
+    assert.equal(parsed.district, "Всеволожский район", street);
+    assert.equal(parsed.house, "10", street);
+    const noCountry = context.parse(`Ленинградская обл., г. Гатчина, ${street}, д. 4`);
+    assert.equal(noCountry.street, street, street);
+    assert.equal(noCountry.district, "", street);
+  }
+});
+
 test("выбранный тип ставится перед названием и не задваивается", () => {
   assert.equal(context.composeStreet("пр.", "Невский"), "пр. Невский");
   assert.equal(context.composeStreet("", "Невский"), "Невский");
