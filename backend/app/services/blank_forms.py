@@ -207,8 +207,13 @@ def format_full_number(series: str | None, number_value: int, width: int) -> str
     return f"{series_part}{body}" if series_part else body
 
 
-def detect_number_width(value: str | int | None, fallback: int = 6) -> int:
-    """Определяет ширину номера по строке вида "000001"."""
+def detect_number_width(value: str | int | None, fallback: int = 1) -> int:
+    """Ширина номера — ровно столько цифр, сколько оператор ввёл.
+
+    «000001» даёт ширину 6, «8501» — ширину 4. Нули номер получает только те,
+    что оператор вписал сам: в декабре 2026 года ширина была не меньше 6, и
+    партия серии 6863 с номерами 8501–8508 легла в базу как 6863008501–6863008508.
+    """
 
     if value is None:
         return fallback
@@ -216,7 +221,22 @@ def detect_number_width(value: str | int | None, fallback: int = 6) -> int:
     if not text:
         return fallback
     digits = "".join(ch for ch in text if ch.isdigit())
-    return max(len(digits), fallback)
+    return len(digits) or fallback
+
+
+def batch_number_width(number_from_input: str | int | None, number_to_input: str | int | None) -> int:
+    """Ширина номеров партии по введённым границам, без добавленных нулей.
+
+    Ширину задаёт начальный номер: «1»–«100» остаются 1…100, «0001»–«0100»
+    остаются 0001…0100. Конечный номер расширяет её только своими ведущими
+    нулями («1»–«0100» → 0001…0100).
+    """
+
+    width = detect_number_width(number_from_input)
+    to_text = "".join(ch for ch in str(number_to_input or "") if ch.isdigit())
+    if to_text.startswith("0"):
+        width = max(width, len(to_text))
+    return width
 
 
 def parse_number_input(value: str | int | None) -> int:
@@ -341,10 +361,7 @@ def create_batch(
     if quantity <= 0:
         raise BlankRangeInvalidError("Партия не должна быть пустой")
 
-    width = max(
-        detect_number_width(number_from_input, fallback=6),
-        detect_number_width(number_to_input, fallback=6),
-    )
+    width = batch_number_width(number_from_input, number_to_input)
     series_clean = (series or "").strip() or None
 
     # Проверка пересечения диапазонов в рамках того же center+series+type.

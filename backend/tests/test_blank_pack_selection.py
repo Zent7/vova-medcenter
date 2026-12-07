@@ -232,7 +232,7 @@ class BlankPackSelectionTests(unittest.TestCase):
         kwargs = dict(blank_type=lmk_type, center_id=self.center.id, series="ЛМК", number_input="000008")
         self.assertIsNone(get_form_by_printed_number(self.db, **kwargs, batch_part_id=first.id))
         form = get_form_by_printed_number(self.db, **kwargs, batch_part_id=second.id)
-        self.assertEqual(form.full_number, "000008")
+        self.assertEqual(form.full_number, "8")
 
     def test_manual_pick_accepts_stock_numbers_and_rejects_auto_created_numbers(self):
         form = create_auto_number_form(

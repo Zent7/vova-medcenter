@@ -161,7 +161,7 @@ class BlankPartsByNumbersTests(unittest.TestCase):
         with self.assertRaises(BlankPartsExistError) as raised:
             split_batch_into_parts(self.db, batch_id=self.batch.id, ranges=[(9, 10), (3, 5)], user_id=1)
         self.db.rollback()
-        self.assertIn("АБ000003–АБ000004 уже в пачке 1", str(raised.exception))
+        self.assertIn("АБ3–АБ4 уже в пачке 1", str(raised.exception))
         self.assertEqual(self.db.query(BlankBatchPart).count(), 2)
         self.assertEqual([self._form(number).batch_part_id for number in (3, 5, 9, 10)], [first.id, None, None, None])
         with self.assertRaises(BlankPartsExistError):
@@ -254,13 +254,13 @@ class BlankPartsByNumbersTests(unittest.TestCase):
         with self.assertRaises(BlankRangeInvalidError) as raised:
             split_batch_into_parts(self.db, batch_id=self.batch.id, ranges=[(9, 10), (2, 4)], user_id=1)
         self.db.rollback()
-        self.assertIn("Номеров АБ000002–АБ000004 в партии больше нет", str(raised.exception))
+        self.assertIn("Номеров АБ2–АБ4 в партии больше нет", str(raised.exception))
         self.assertEqual(self.db.query(BlankBatchPart).count(), 1)
         self.assertEqual([self._form(number).batch_part_id for number in (9, 10)], [None, None])
         with self.assertRaises(BlankRangeInvalidError) as raised:
             split_batch_into_parts(self.db, batch_id=self.batch.id, ranges=[(3, 3)], user_id=1)
         self.db.rollback()
-        self.assertIn("Номера АБ000003 в партии больше нет: его удалили", str(raised.exception))
+        self.assertIn("Номера АБ3 в партии больше нет: его удалили", str(raised.exception))
 
         # Пачка через удалённые номера берёт оставшиеся: 1 и 5.
         (pack,) = self._split((1, 5))
