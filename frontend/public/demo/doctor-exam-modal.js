@@ -1447,6 +1447,218 @@
     `;
   }
 
+  // Таблица «Лабораторные и инструментальные исследования» выписки из амб.
+  // карты профа: строки в порядке бланка, ключ полей карточки (<ключ>Date,
+  // <ключ>Result) и заготовка результата из бланка. Тот же список печатает
+  // сервер (PROF_EXTRACT_LAB_ROWS в document_generator.py), тест сверяет их.
+  const PROF_LAB_ROWS = [
+    {"key": "labOak", "title": "ОАК (клин. + тромбоциты + ретикулоциты)", "hint": ""},
+    {"key": "labOam", "title": "ОАМ", "hint": "УВ -        Белок -        Лейкоциты -"},
+    {"key": "labEkg", "title": "ЭКГ", "hint": ""},
+    {"key": "labBxSugar", "title": "Б/Х (сахар, холестерин)", "hint": "Хол-ин:        ммоль/л; Гл-за:        ммоль/л"},
+    {"key": "labBxLiver", "title": "Б/Х (АЛТ, АСТ, билирубин)", "hint": "АЛТ -        ед/л; АСТ -        ед/л"},
+    {"key": "labSpirometry", "title": "ФВД (спирография)", "hint": "ЖЕЛ -        %"},
+    {"key": "labPerimetry", "title": "Периметрия", "hint": "Поля зрения соответствуют норме"},
+    {"key": "labTonometry", "title": "Тонометрия", "hint": "OD:        мм.рт.ст.; OS:        мм.рт.ст."},
+    {"key": "labDynamometry", "title": "Динамометрия", "hint": "Правая кисть:        Левая кисть:"},
+    {"key": "labRw", "title": "Кровь на RW", "hint": "RW от:"},
+    {"key": "labHiv", "title": "Кровь на ВИЧ", "hint": "Форма 50 от:"},
+    {"key": "labHepatitis", "title": "Кровь на маркёры гепатитов В и С", "hint": "HBsAg -        HCV -"},
+    {"key": "labTyphoid", "title": "Кровь на брюшной тиф", "hint": "не обнаружено"},
+    {"key": "labStaphylococcus", "title": "Мазок из зева и носа на стафилококк", "hint": "S. aureus - не обнаружено"},
+    {"key": "labCytology", "title": "Мазок на цитологию и степень чистоты", "hint": ""},
+    {"key": "labFluorography", "title": "ФЛГ лёгких, рентгенография грудной клетки", "hint": ""},
+    {"key": "labStoolBacteria", "title": "Кал на баканализ", "hint": ""},
+    {"key": "labStoolHelminths", "title": "Кал на яйца гельминтов и простейшие", "hint": ""},
+    {"key": "labEnterobiasis", "title": "Соскоб на энтеробиоз", "hint": ""},
+    {"key": "labAudiometry", "title": "Аудиометрия", "hint": "AD:        Дц; AS:        Дц."},
+    {"key": "labUltrasound", "title": "УЗИ органов брюшной полости", "hint": "Без патологии/"},
+    {"key": "labFgds", "title": "ФГДС", "hint": "Без патологии/"},
+    {"key": "labOther", "title": "Прочие", "hint": ""}
+  ];
+  // Строки ЭКГ и ФЛГ без своего результата печатают поля карточки выше.
+  const PROF_LAB_FALLBACK_HINTS = {
+    labEkg: "из «Заключение ЭКГ»",
+    labFluorography: "из «Флюорография»",
+  };
+  // Первый столбец таблицы «Годы» выписки. Пустые рост, вес, ЧСС и АД
+  // печатаются из карточки терапевта, пустой год — год осмотра.
+  const PROF_INDICATOR_FIELDS = [
+    ["profIndicatorsYear", "Год", "год осмотра"],
+    ["profHeight", "Рост", "терапевт"],
+    ["profWeight", "Вес", "терапевт"],
+    ["profPulse", "ЧСС", "терапевт"],
+    ["profBloodPressure", "АД", "терапевт"],
+    ["profOtherIndicators", "Прочие", ""],
+  ];
+  const PROF_HEALTH_GROUPS = ["I группа", "II группа", "III группа", "IV группа", "V группа"];
+
+  // Карточка председателя профосмотра 29Н: компактная, в две колонки. Слева
+  // данные заключения, справа исследования и показатели выписки из амб. карты.
+  // Номера логотипа и аттестационной комиссии и категории ВУ профосмотру не нужны.
+  function renderProfChairmanClassic(template, exam, client, chairmanInfo) {
+    const fields = exam.fields || {};
+    const fullName = client?.fullName || client?.name || client?.fio || "Клиент";
+    const value = (key, fallback = "") => String(fields[key] ?? fallback ?? "");
+    const fieldOptions = (key) => template.fields?.find((field) => field.key === key)?.options || [];
+    const select = (name, current, options, emptyLabel = null) => {
+      const currentValue = String(current ?? "");
+      const list = currentValue && !options.includes(currentValue) ? [...options, currentValue] : options;
+      return `
+        <select class="doctor-classic-select" name="${escapeHtml(name)}">
+          ${emptyLabel === null ? "" : `<option value="" ${currentValue ? "" : "selected"}>${escapeHtml(emptyLabel)}</option>`}
+          ${list.map((option) => `<option value="${escapeHtml(option)}" ${option === currentValue ? "selected" : ""}>${escapeHtml(option)}</option>`).join("")}
+        </select>
+      `;
+    };
+    const input = (name, current, attributes = "") =>
+      `<input class="doctor-classic-input" type="text" name="${escapeHtml(name)}" value="${escapeHtml(current)}" ${attributes} />`;
+    const row = (label, control, extraClass = "") => `
+      <div class="prof-chairman-row ${extraClass}">
+        <label class="prof-chairman-label">${escapeHtml(label)}</label>
+        <div class="prof-chairman-control">${control}</div>
+      </div>
+    `;
+    const conclusion = fields.conclusion ?? "Годен";
+    const chairmanTitle = chairmanInfo.label || template.name;
+    const templateLabel = chairmanInfo.templateName || "шаблон будет выбран по услуге";
+
+    const labRows = PROF_LAB_ROWS.map(({ key, title, hint }, index) => {
+      const resultKey = `${key}Result`;
+      const fallbackHint = PROF_LAB_FALLBACK_HINTS[key];
+      return `
+        <tr>
+          <td class="prof-lab-table__number">${index + 1}</td>
+          <td class="prof-lab-table__title" title="${escapeHtml(title)}">${escapeHtml(title)}</td>
+          <td><input class="doctor-classic-input" type="text" name="${key}Date" data-date-mask value="${escapeHtml(value(`${key}Date`))}" aria-label="${escapeHtml(title)}: дата" /></td>
+          <td><input class="doctor-classic-input" type="text" name="${resultKey}" value="${escapeHtml(fields[resultKey] ?? hint)}" ${fallbackHint ? `placeholder="${escapeHtml(fallbackHint)}"` : ""} aria-label="${escapeHtml(title)}: результат" /></td>
+        </tr>
+      `;
+    }).join("");
+
+    return `
+      <div class="doctor-classic-backdrop" data-doctor-exam-modal>
+        <div class="chairman-window prof-chairman-window">
+          <div class="doctor-classic-titlebar">
+            <div class="doctor-classic-title doctor-classic-title--stacked">
+              <span>${escapeHtml(chairmanTitle)}</span>
+              <small>${escapeHtml(templateLabel)}</small>
+            </div>
+            <button type="button" class="doctor-classic-close" data-doctor-exam-close>×</button>
+          </div>
+
+          <form
+            class="chairman-form chairman-form--prof prof-chairman-form"
+            data-doctor-exam-form
+            data-exam-id="${escapeHtml(exam.id)}"
+            data-doctor-role-id="${escapeHtml(template.id)}"
+            data-chairman-form-type="prof"
+          >
+            <section class="prof-chairman-main">
+              <div class="prof-chairman-row prof-chairman-row--person">
+                <label class="prof-chairman-label">Ф.И.О.</label>
+                <div class="prof-chairman-control prof-chairman-person">
+                  <input class="doctor-classic-input doctor-classic-input--fio" type="text" name="patientFullName" value="${escapeHtml(fullName)}" readonly />
+                  <span class="prof-chairman-inline-label">дата рожд.</span>
+                  ${birthDateStatic(client)}
+                </div>
+              </div>
+
+              <div class="prof-chairman-row prof-chairman-row--requirements">
+                <label class="prof-chairman-label">Пункты вредности:</label>
+                <div class="prof-chairman-control chairman-requirements-control">
+                  <textarea class="doctor-classic-textarea chairman-textarea" name="medicalRequirements" rows="2" data-medical-requirements-input>${escapeHtml(value("medicalRequirements"))}</textarea>
+                  <button
+                    type="button"
+                    class="chairman-requirements-picker-btn"
+                    data-medical-requirements-open
+                    title="Выбрать из сохраненных"
+                    aria-label="Выбрать из сохраненных"
+                  >...</button>
+                </div>
+              </div>
+
+              ${row("Цех/участок:", `
+                <div class="prof-chairman-pair">
+                  ${input("workshop", value("workshop"))}
+                  ${renderCheckboxField("hasGlasses", !!fields.hasGlasses, "очки")}
+                  ${renderCheckboxField("hasHearingAid", !!fields.hasHearingAid, "слух. аппарат")}
+                </div>
+              `)}
+              ${row("ЭКГ:", input("ekg", value("ekg")))}
+              ${row("Заключение ЭКГ:", `<textarea class="doctor-classic-textarea chairman-textarea" name="ekgConclusion" rows="2">${escapeHtml(value("ekgConclusion"))}</textarea>`)}
+              ${row("Флюорография:", input("fluorography", value("fluorography")))}
+              ${row("Группа крови:", `
+                <div class="prof-chairman-pair prof-chairman-pair--blood">
+                  ${select("bloodGroup", fields.bloodGroup ?? "0 (I)", fieldOptions("bloodGroup"))}
+                  ${select("rhesusFactor", fields.rhesusFactor ?? "Rh(+)", fieldOptions("rhesusFactor"))}
+                  <input class="doctor-classic-input" type="text" name="bloodSource" value="${escapeHtml(value("bloodSource"))}" placeholder="откуда данные" aria-label="кровь - откуда данные" />
+                </div>
+              `)}
+              <div class="prof-chairman-flags">
+                ${renderCheckboxField("vaccinationRefusal", !!fields.vaccinationRefusal, "Подписан отказ от прививок")}
+                ${renderCheckboxField("needsKekReferral", !!fields.needsKekReferral, "Нуждается в направлении на КЭК")}
+              </div>
+              ${row("Дата экзамена:", `
+                <div class="prof-chairman-pair prof-chairman-pair--exam">
+                  ${input("examDate", value("examDate"), "data-date-mask")}
+                  <span class="prof-chairman-inline-label">МКБ10:</span>
+                  ${input("mkb10", value("mkb10"))}
+                </div>
+              `)}
+              ${row("Группа здоровья:", select("healthGroup", fields.healthGroup ?? "", PROF_HEALTH_GROUPS, "— из медкарты —"))}
+              ${row("Диагноз:", `<textarea class="doctor-classic-textarea chairman-textarea" name="diagnosis" rows="2">${escapeHtml(value("diagnosis"))}</textarea>`)}
+              ${row("Заключение:", `
+                <div class="prof-chairman-pair prof-chairman-pair--conclusion">
+                  <span class="prof-chairman-inline-label">Срок</span>
+                  ${select("validity", fields.validity ?? "", fieldOptions("validity"))}
+                  <span class="prof-chairman-inline-label">орган.</span>
+                  ${select("organ", fields.organ ?? "", fieldOptions("organ"))}
+                  <span class="prof-chairman-radios">
+                    <label class="doctor-classic-radio">
+                      <input type="radio" name="conclusion" value="Годен" ${conclusion === "Годен" ? "checked" : ""} />
+                      <span>Годен</span>
+                    </label>
+                    <label class="doctor-classic-radio">
+                      <input type="radio" name="conclusion" value="Не годен" ${conclusion === "Не годен" ? "checked" : ""} />
+                      <span>Не годен</span>
+                    </label>
+                  </span>
+                </div>
+              `)}
+              ${row("Примечание:", `<textarea class="doctor-classic-textarea chairman-textarea" name="note" rows="2">${escapeHtml(value("note") === "прио/" ? "" : value("note"))}</textarea>`)}
+
+              <div class="chairman-actions prof-chairman-actions">
+                <button type="submit" class="chairman-action-btn">Сохранить</button>
+                <button type="button" class="chairman-action-btn" data-doctor-exam-close>Отмена</button>
+              </div>
+            </section>
+
+            <section class="prof-chairman-side">
+              <div class="prof-chairman-side__title">Лабораторные и инструментальные исследования</div>
+              <table class="prof-lab-table">
+                <thead>
+                  <tr><th>№</th><th>Исследование</th><th>Дата</th><th>Результат</th></tr>
+                </thead>
+                <tbody>${labRows}</tbody>
+              </table>
+
+              <div class="prof-chairman-side__title">Показатели (в выписку, первый год)</div>
+              <div class="prof-indicators">
+                ${PROF_INDICATOR_FIELDS.map(([key, label, placeholder]) => `
+                  <label class="prof-indicators__item">
+                    <span>${escapeHtml(label)}</span>
+                    <input class="doctor-classic-input" type="text" name="${key}" value="${escapeHtml(value(key))}" ${placeholder ? `placeholder="${escapeHtml(placeholder)}"` : ""} />
+                  </label>
+                `).join("")}
+              </div>
+            </section>
+          </form>
+        </div>
+      </div>
+    `;
+  }
+
   function renderChairmanClassic(template, exam, client) {
     const fields = exam.fields || {};
     const fullName = client?.fullName || client?.name || client?.fio || "Клиент";
@@ -1467,6 +1679,9 @@
     }
     if (chairmanType === "certificate095") {
       return renderCertificate095ChairmanClassic(template, exam, client, chairmanInfo);
+    }
+    if (chairmanType === "prof") {
+      return renderProfChairmanClassic(template, exam, client, chairmanInfo);
     }
     const keepEkgFieldsManual = ["lmk", "prof"].includes(chairmanType);
     const ekgValue = emptyLegacyValue(fields.ekg, ['Медицинский центр ООО "ЦМО "ЮЛМЕД" ЭКГ от 07.04.2025']);

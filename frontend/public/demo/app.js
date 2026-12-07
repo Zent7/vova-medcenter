@@ -15218,6 +15218,8 @@ function bindContentEvents() {
       // В обращении ЛМК окно печати показывает только типографский бланк ЛМК:
       // документы профосмотра (29Н) остаются в окне печати профосмотра.
       const showProfDocuments = getChairmanFormConfigForVisit(visit).type !== "lmk";
+      // Карточка профосмотра печатает только документы профосмотра: бланка ЛМК в её окне нет.
+      const profOnlyMenu = !certificateTemplateMenu && getChairmanFormConfigForVisit(visit).type === "prof";
       let selectedCertificateType = certificatePrintGroup?.currentType || "";
       let selectedCertificateSeries = getChairmanCertificatePrintSeries(selectedCertificateType, client);
       let selectedBlankSeries = "ЛМК";
@@ -15292,6 +15294,25 @@ function bindContentEvents() {
               <button type="button" class="driver-print-classic__button" data-chairman-print-certificate-duplicate>Печать дубликата</button>
             </div>
             ${certificatePrintGroup.items.map(([type, label]) => `<button type="button" class="driver-print-classic__button chairman-print-results__wide" data-chairman-print-menu-kind="${escapeHtml(type)}_certificate">${escapeHtml(label)}</button>`).join("")}
+          </div>
+        `
+          : profOnlyMenu
+          ? `
+          <div class="driver-print-classic chairman-print-results chairman-print-results--prof">
+            ${renderPrintCenterContext(centerName)}
+            <input class="driver-print-classic__fio" value="${escapeHtml(client?.fullName || "Клиент")}" readonly />
+
+            <div class="chairman-print-results__section chairman-print-results__section--automatic">
+              <div class="driver-print-classic__caption">Документы профосмотра — номер присваивается автоматически:</div>
+              <div class="driver-print-classic__lookup chairman-print-results__auto-lookup">
+                <input class="driver-print-classic__input driver-print-classic__input--series" value="29Н" aria-label="Серия документов профосмотра" readonly />
+                <input class="driver-print-classic__input chairman-print-results__auto-number" value="При печати" aria-label="Автоматический номер документа" readonly />
+              </div>
+            </div>
+            <button type="button" class="driver-print-classic__button chairman-print-results__wide" data-chairman-print-menu-kind="prof_conclusion">Проф. осмотр</button>
+            <button type="button" class="driver-print-classic__button chairman-print-results__wide" data-chairman-print-menu-kind="prof_ambulatory_extract">Выписка из амбулаторной карты</button>
+            <button type="button" class="driver-print-classic__button chairman-print-results__wide" data-chairman-print-menu-kind="prof_ambulatory">Амб. Карта 25У</button>
+            <button type="button" class="driver-print-classic__button chairman-print-results__wide chairman-print-results__wide--right" disabled>Результат ЭКГ</button>
           </div>
         `
           : `

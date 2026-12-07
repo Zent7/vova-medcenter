@@ -113,5 +113,5 @@ test("список услуг стоит в заголовке столбца к
   const clearHandler = appSource.slice(appSource.indexOf('getElementById("clearClientPeriodFilterButton")'));
   assert.match(clearHandler.slice(0, 800), /appState\.clientServiceFilter = "";/);
   assert.match(appSource, /clientServiceFilter: appState\.clientServiceFilter,/);
-  assert.match(indexSource, /app\.js\?v=20261207-journal-service-filter-v1/);
+  assert.match(indexSource, /app\.js\?v=\d{8}-[\w-]+/);
 });

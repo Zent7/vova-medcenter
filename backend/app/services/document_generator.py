@@ -69,6 +69,9 @@ from app.services.new_xls_templates import (
     NEW_XLS_TEMPLATE_BY_SHEET,
     PLACEHOLDER_FILL,
     PLACEHOLDER_LENGTH,
+    PZ2_ANTHROPOMETRY_KEYS,
+    PZ2_HEALTH_GROUPS,
+    PZ2_LAB_FIRST_ROW,
     TRACTOR_BACK_CATEGORY_CELLS,
     TRACTOR_BACK_INDICATION_CELLS,
     TRACTOR_BACK_RESTRICTION_CELLS,
@@ -2520,11 +2523,11 @@ def _fill_prof_conclusion_29n_sheet(
             ((22, 15), _xls_excel_date(client.birth_date)),
             ((23, 6), _xls_blank_or_dash(context.get("WorkPlace"))),
             ((24, 9), _first_non_empty(context.get("CompanyName"), context.get("WorkPlace"))),
-            ((26, 6), _first_non_empty(context.get("Department"), context.get("Subdivision"))),
+            ((26, 6), _prof_workshop(context, exams_by_role)),
             ((28, 13), position),
             ((28, 42), str(psychiatrist.get("doctor") or "")),
             ((31, 2), harmfulness),
-            ((34, 14), _health_group_mark(context.get("HealthGroup"))),
+            ((34, 14), _prof_health_group(context, exams_by_role)),
             ((39, 14), signer),
             ((42, 1), position),
             ((43, 14), signer),
@@ -3775,6 +3778,152 @@ def _fill_prof_extract_doctor_rows(
         )
 
 
+# Строки таблицы «Лабораторные и инструментальные исследования» выписки из амб.
+# карты профа (лист ПЗ2, строки 59–81 бланка) по порядку бланка: ключ полей
+# карточки председателя профосмотра (<ключ>Date, <ключ>Result) и заготовка,
+# которую бланк печатал в столбце «Результат». Пока председатель строку не
+# сохранял, печатается заготовка; карточка показывает её же
+# (PROF_LAB_ROWS в frontend/public/demo/doctor-exam-modal.js).
+PROF_EXTRACT_LAB_ROWS: tuple[tuple[str, str], ...] = (
+    ("labOak", ""),
+    ("labOam", "УВ -        Белок -        Лейкоциты -"),
+    ("labEkg", ""),
+    ("labBxSugar", "Хол-ин:        ммоль/л; Гл-за:        ммоль/л"),
+    ("labBxLiver", "АЛТ -        ед/л; АСТ -        ед/л"),
+    ("labSpirometry", "ЖЕЛ -        %"),
+    ("labPerimetry", "Поля зрения соответствуют норме"),
+    ("labTonometry", "OD:        мм.рт.ст.; OS:        мм.рт.ст."),
+    ("labDynamometry", "Правая кисть:        Левая кисть:"),
+    ("labRw", "RW от:"),
+    ("labHiv", "Форма 50 от:"),
+    ("labHepatitis", "HBsAg -        HCV -"),
+    ("labTyphoid", "не обнаружено"),
+    ("labStaphylococcus", "S. aureus - не обнаружено"),
+    ("labCytology", ""),
+    ("labFluorography", ""),
+    ("labStoolBacteria", ""),
+    ("labStoolHelminths", ""),
+    ("labEnterobiasis", ""),
+    ("labAudiometry", "AD:        Дц; AS:        Дц."),
+    ("labUltrasound", "Без патологии/"),
+    ("labFgds", "Без патологии/"),
+    ("labOther", ""),
+)
+# Первый столбец таблицы «Годы» выписки: ключ поля бланка и поле карточки.
+PROF_EXTRACT_ANTHROPOMETRY_FIELDS: dict[str, str] = {
+    "year": "profIndicatorsYear",
+    "height": "profHeight",
+    "weight": "profWeight",
+    "pulse": "profPulse",
+    "pressure": "profBloodPressure",
+    "other": "profOtherIndicators",
+}
+_RU_DATE_PATTERN = re.compile(r"\b\d{2}\.\d{2}\.\d{4}\b")
+
+
+def _prof_chairman_fields(exams_by_role: dict[str, DoctorExam]) -> dict:
+    chairman = exams_by_role.get("chairman")
+    return dict(chairman.fields_json or {}) if chairman else {}
+
+
+def _prof_workshop(context: dict[str, str], exams_by_role: dict[str, DoctorExam]) -> str:
+    """«Цех/участок» из карточки председателя, иначе подразделение клиента."""
+    return _first_non_empty(
+        _first_field_value(_prof_chairman_fields(exams_by_role), "workshop"),
+        context.get("Department"),
+        context.get("Subdivision"),
+    )
+
+
+def _prof_health_group(context: dict[str, str], exams_by_role: dict[str, DoctorExam]) -> str:
+    """Группа здоровья из карточки председателя, иначе из медкарты клиента."""
+    return _health_group_mark(
+        _first_non_empty(
+            _first_field_value(_prof_chairman_fields(exams_by_role), "healthGroup"),
+            context.get("HealthGroup"),
+        )
+    )
+
+
+def _prof_extract_lab_values(exams_by_role: dict[str, DoctorExam]) -> list[tuple[str, str]]:
+    """(дата, результат) каждой строки таблицы исследований выписки."""
+    fields = _prof_chairman_fields(exams_by_role)
+    ekg_conclusion = _first_field_value(fields, "ekgConclusion")
+    fluorography = _first_field_value(fields, "fluorography")
+    # Строки ЭКГ и ФЛГ без своего результата берут поля «Заключение ЭКГ» и
+    # «Флюорография» той же карточки, а дату — из их текста.
+    fallbacks = {
+        "labEkg": (ekg_conclusion, (_first_field_value(fields, "ekg"), ekg_conclusion)),
+        "labFluorography": (fluorography, (fluorography,)),
+    }
+    values: list[tuple[str, str]] = []
+    for key, hint in PROF_EXTRACT_LAB_ROWS:
+        result_key = f"{key}Result"
+        result = str(fields.get(result_key) or "").strip() if result_key in fields else hint
+        date_text = _first_field_value(fields, f"{key}Date")
+        if key in fallbacks:
+            fallback_result, date_sources = fallbacks[key]
+            result = result or fallback_result
+            if not date_text:
+                match = next(
+                    (found for found in (_RU_DATE_PATTERN.search(text) for text in date_sources) if found),
+                    None,
+                )
+                date_text = match.group(0) if match else ""
+        values.append((date_text, result))
+    return values
+
+
+def _prof_extract_anthropometry(
+    exams_by_role: dict[str, DoctorExam],
+    issue_date: date,
+) -> dict[str, str]:
+    """Первый столбец таблицы «Годы»: рост, вес, ЧСС, АД. Пустое поле
+    председателя берёт значение из карточки терапевта."""
+    fields = _prof_chairman_fields(exams_by_role)
+    therapist = exams_by_role.get("therapist")
+    therapist_fields = dict(therapist.fields_json or {}) if therapist else {}
+    pulse_match = re.match(r"\s*(\d+)", _first_field_value(therapist_fields, "pulse"))
+    therapist_values = {
+        "height": _first_field_value(therapist_fields, "height"),
+        "weight": _first_field_value(therapist_fields, "weight"),
+        "pulse": pulse_match.group(1) if pulse_match else "",
+        "pressure": _first_field_value(therapist_fields, "bloodPressure"),
+    }
+    values = {
+        key: _first_non_empty(_first_field_value(fields, field_key), therapist_values.get(key, ""))
+        for key, field_key in PROF_EXTRACT_ANTHROPOMETRY_FIELDS.items()
+    }
+    if not values["year"] and any(value for key, value in values.items() if key != "year"):
+        values["year"] = str(issue_date.year)
+    return values
+
+
+def _fill_prof_extract_chairman_fields(
+    source_sheet,
+    target_sheet,
+    context: dict[str, str],
+    encounter: Encounter | None,
+    exams_by_role: dict[str, DoctorExam],
+) -> None:
+    """Исследования, показатели, группа здоровья и МКБ из карточки председателя."""
+    issue_date = encounter.encounter_date if encounter else date.today()
+    pairs: list[tuple[tuple[int, int], object]] = []
+    for index, (date_text, result) in enumerate(_prof_extract_lab_values(exams_by_role)):
+        row_index = PZ2_LAB_FIRST_ROW + index
+        pairs += [((row_index, 13), date_text), ((row_index, 22), result)]
+    anthropometry = _prof_extract_anthropometry(exams_by_role, issue_date)
+    for offset, key in enumerate(PZ2_ANTHROPOMETRY_KEYS):
+        pairs.append(((57 + offset, 54), anthropometry.get(key, "")))
+    # Бланк перечисляет пять групп: выбранную отмечаем галочкой.
+    health_group = _prof_health_group(context, exams_by_role)
+    for group, col_index in zip(PZ2_HEALTH_GROUPS, (10, 16, 22, 28, 34)):
+        pairs.append(((81, col_index), f"✓ {group} группа" if group == health_group else f"{group} группа"))
+    mkb_code = _first_field_value(_prof_chairman_fields(exams_by_role), "mkb10")
+    pairs.append(((82, 1), f"Код по МКБ - Х {mkb_code}".strip()))
+    _write_xls_pairs(target_sheet, source_sheet, pairs)
+
+
 def _fill_prof_extract_fields(
     source_sheet,
     target_sheet,
@@ -3817,7 +3966,7 @@ def _fill_prof_extract_fields(
             ((31, 30), context.get("Phone", "")),
             ((35, 11), company_name),
             ((38, 26), company_name),
-            ((41, 17), _first_non_empty(context.get("Department"), context.get("Subdivision"))),
+            ((41, 17), _prof_workshop(context, exams_by_role)),
             ((44, 2), position),
             ((49, 1), harmfulness),
             ((71, 42), position),
@@ -3832,6 +3981,7 @@ def _fill_prof_extract_fields(
         context.get("PolisOMS", ""),
         digits_only=True,
     )
+    _fill_prof_extract_chairman_fields(source_sheet, target_sheet, context, encounter, exams_by_role)
 
 
 def _find_prof_amb_sheet_index(source_book) -> int | None:

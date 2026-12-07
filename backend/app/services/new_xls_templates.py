@@ -653,6 +653,29 @@ _PZ2_OMS_FIELDS = tuple(
     for index, cell in enumerate(_PZ2_OMS_CELLS, start=1)
 )
 
+# Карточка председателя профосмотра: таблица «Лабораторные и инструментальные
+# исследования» (23 строки: дата и результат), первый столбец таблицы
+# показателей по годам, группа здоровья и код МКБ. Тоже в конце спецификации.
+PZ2_LAB_FIRST_ROW = 58
+PZ2_LAB_ROW_COUNT = 23
+_PZ2_LAB_FIELDS = tuple(
+    LegacyXlsField(f"lab_{index}_{key}", "ПЗ2", (PZ2_LAB_FIRST_ROW + index - 1, col))
+    for index in range(1, PZ2_LAB_ROW_COUNT + 1)
+    for key, col in (("date", 13), ("result", 22))
+)
+PZ2_ANTHROPOMETRY_KEYS = ("year", "height", "weight", "pulse", "pressure", "other")
+_PZ2_ANTHROPOMETRY_FIELDS = tuple(
+    LegacyXlsField(f"anthropometry_{key}", "ПЗ2", (57 + offset, 54))
+    for offset, key in enumerate(PZ2_ANTHROPOMETRY_KEYS)
+)
+PZ2_HEALTH_GROUPS = ("I", "II", "III", "IV", "V")
+_PZ2_HEALTH_GROUP_FIELDS = tuple(
+    LegacyXlsField(f"health_group_{group}", "ПЗ2", (81, col))
+    for group, col in zip(PZ2_HEALTH_GROUPS, (10, 16, 22, 28, 34))
+)
+_PZ2_MKB_FIELDS = _legacy_fields("ПЗ2", (("mkb_code", (82, 1)),))
+_PZ2_CHAIRMAN_FIELDS = _PZ2_LAB_FIELDS + _PZ2_ANTHROPOMETRY_FIELDS + _PZ2_HEALTH_GROUP_FIELDS + _PZ2_MKB_FIELDS
+
 _PROF2_FIELDS = _legacy_fields(
     "Проф2",
     (
@@ -682,7 +705,7 @@ LEGACY_XLS_TEMPLATE_SPECS: tuple[LegacyXlsTemplateSpec, ...] = (
     LegacyXlsTemplateSpec(
         "Выписка из Амб карты (профа).xls",
         ("ПЗ2",),
-        _PZ2_HEADER_FIELDS + _PZ2_DOCTOR_FIELDS + _PZ2_OMS_FIELDS,
+        _PZ2_HEADER_FIELDS + _PZ2_DOCTOR_FIELDS + _PZ2_OMS_FIELDS + _PZ2_CHAIRMAN_FIELDS,
     ),
     LegacyXlsTemplateSpec("Справка_342н_псих_освид.xls", ("Проф2",), _PROF2_FIELDS),
     LegacyXlsTemplateSpec("ПРОФОСМОТР 29Н.xls", ("ПРОФОСМОТР",), _PROF_CONCLUSION_29N_FIELDS),
@@ -803,7 +826,21 @@ _PZ2_LABELS = {
 } | {
     field.field_id: f"ОМС {index}"
     for index, field in enumerate(_PZ2_OMS_FIELDS, start=1)
-}
+} | {
+    f"lab_{index}_{key}": f"Анализ {index} {name}"
+    for index in range(1, PZ2_LAB_ROW_COUNT + 1)
+    for key, name in (("date", "дата"), ("result", "результат"))
+} | {
+    "anthropometry_year": "Показатели год",
+    "anthropometry_height": "Рост",
+    "anthropometry_weight": "Вес",
+    "anthropometry_pulse": "ЧСС",
+    "anthropometry_pressure": "АД",
+    "anthropometry_other": "Прочие показатели",
+} | {
+    f"health_group_{group}": f"{group} группа"
+    for group in PZ2_HEALTH_GROUPS
+} | {"mkb_code": "Код по МКБ"}
 
 _PROF2_LABELS = {
     "reference_date": "Дата справки",

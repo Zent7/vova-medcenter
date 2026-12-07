@@ -232,6 +232,7 @@ Located in `backend/scripts/`, run directly with Python (not as package modules)
 - `scan_document_tokens.py` — extract all tokens from a template file
 - `runtime_api_smoke_check.py` — quick health check against a running backend
 - `create_print_agent.py` — issue, list or revoke the print agent tokens of workstations (see Silent Printing)
+- `add_legacy_xls_markers.py` — write the missing field markers of a legacy XLS spec into a template file without Excel (edits the BIFF stream in place, keeps the customer's page setup); used for the chairman fields of «Выписка из Амб карты (профа).xls»
 - `build_client_import_template.py` — rebuild `frontend/public/demo/client-import-template.xlsx`, the Excel file employers fill in for the client import; its headers must stay in sync with `CLIENT_IMPORT_HEADERS` in `app/api/v1/routes/imports.py`
 
 ## Domain Model Key Relationships

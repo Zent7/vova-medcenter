@@ -8291,3 +8291,248 @@ table.wst-marks__table td:last-child,
   border-radius: 0;
   font: 12px/1.25 "Arial Cyr", Arial, sans-serif;
 }
+
+/* Карточка председателя профосмотра 29Н: две колонки, слева заключение,
+   справа исследования и показатели выписки из амб. карты. */
+.prof-chairman-window {
+  width: min(1360px, 98vw);
+}
+
+.prof-chairman-form {
+  display: grid;
+  grid-template-columns: minmax(400px, 0.9fr) minmax(520px, 1.1fr);
+  gap: 14px;
+  align-items: start;
+  padding: 10px 14px 12px;
+  font-size: 13px;
+}
+
+.prof-chairman-main,
+.prof-chairman-side {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.prof-chairman-row {
+  display: grid;
+  grid-template-columns: 118px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.prof-chairman-row--requirements {
+  align-items: start;
+}
+
+.prof-chairman-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1d2b36;
+  line-height: 1.15;
+}
+
+.prof-chairman-control {
+  min-width: 0;
+}
+
+.prof-chairman-form .doctor-classic-input,
+.prof-chairman-form .doctor-classic-select {
+  min-height: 0;
+  height: 28px;
+  padding: 3px 7px;
+  font-size: 13px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.prof-chairman-form .chairman-textarea {
+  min-height: 0;
+  height: 46px;
+  padding: 4px 7px;
+  font-size: 13px;
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+.prof-chairman-form .chairman-requirements-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 38px;
+  gap: 6px;
+}
+
+.prof-chairman-form .chairman-requirements-picker-btn {
+  height: 46px;
+  min-height: 0;
+  width: 38px;
+}
+
+.prof-chairman-person,
+.prof-chairman-pair {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.prof-chairman-person .doctor-classic-input--fio {
+  flex: 1 1 auto;
+}
+
+.prof-chairman-person .doctor-classic-static {
+  flex: 0 0 104px;
+  height: 28px;
+  line-height: 20px;
+  padding: 3px 7px;
+  font-size: 13px;
+  box-sizing: border-box;
+}
+
+.prof-chairman-inline-label {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: #4a5b68;
+  white-space: nowrap;
+}
+
+.prof-chairman-pair > .doctor-classic-input {
+  flex: 1 1 auto;
+}
+
+.prof-chairman-pair--blood > .doctor-classic-select {
+  flex: 0 0 96px;
+}
+
+.prof-chairman-pair--exam > .doctor-classic-input:first-child {
+  flex: 0 0 118px;
+}
+
+.prof-chairman-pair--conclusion {
+  flex-wrap: nowrap;
+}
+
+.prof-chairman-pair--conclusion > .doctor-classic-select {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 70px;
+}
+
+.prof-chairman-radios {
+  display: inline-flex;
+  gap: 10px;
+  white-space: nowrap;
+}
+
+.prof-chairman-form .chairman-checkbox {
+  min-height: 0;
+  padding: 2px 4px;
+  font-size: 12px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.prof-chairman-form .chairman-checkbox input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+
+.prof-chairman-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  padding-left: 122px;
+}
+
+.prof-chairman-form .doctor-classic-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.prof-chairman-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.prof-chairman-side__title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #17304a;
+  margin-top: 2px;
+}
+
+.prof-lab-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 12px;
+}
+
+.prof-lab-table th {
+  padding: 3px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #4a5b68;
+  text-align: left;
+  border-bottom: 1px solid rgba(23, 48, 74, 0.2);
+}
+
+.prof-lab-table th:nth-child(1) { width: 22px; }
+.prof-lab-table th:nth-child(2) { width: 34%; }
+.prof-lab-table th:nth-child(3) { width: 94px; }
+
+.prof-lab-table td {
+  padding: 1px 2px;
+  border-bottom: 1px solid rgba(23, 48, 74, 0.08);
+  vertical-align: middle;
+}
+
+.prof-lab-table__number {
+  text-align: right;
+  color: #6b7a86;
+  padding-right: 4px;
+}
+
+.prof-lab-table__title {
+  line-height: 1.1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prof-chairman-form .prof-lab-table .doctor-classic-input {
+  height: 23px;
+  padding: 1px 5px;
+  font-size: 12px;
+  border-radius: 5px;
+}
+
+.prof-indicators {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.prof-indicators__item {
+  display: grid;
+  gap: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #4a5b68;
+}
+
+@media (max-width: 1080px) {
+  .prof-chairman-form {
+    grid-template-columns: 1fr;
+  }
+}
