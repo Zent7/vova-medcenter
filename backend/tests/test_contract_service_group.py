@@ -170,6 +170,32 @@ class ContractServiceGroupTests(unittest.TestCase):
                 self.assertIn(f"{named_form} в дальнейшем «Потребитель»", text)
                 self.assertNotIn("именуем в дальнейшем «Потребитель»", text)
 
+    def test_consent_words_agree_with_client_sex(self):
+        encounter = self._encounter("Профосмотр")
+        self.db.commit()
+
+        expected = {
+            "M": ("Я, гражданин ", "настоящим уведомлен, что", "Подтверждаю, что уведомлен до", "Зарегистрирован по адресу"),
+            "F": ("Я, гражданка ", "настоящим уведомлена, что", "Подтверждаю, что уведомлена до", "Зарегистрирована по адресу"),
+            None: ("Я, гражданин(ка) ", "настоящим уведомлен(а), что", "Подтверждаю, что уведомлен(а) до", "Зарегистрирован(а) по адресу"),
+        }
+        for sex, phrases in expected.items():
+            with self.subTest(sex=sex):
+                self.client.sex = sex
+                self.db.commit()
+
+                text = self._document_text(self._generate(encounter))
+
+                for phrase in phrases:
+                    self.assertIn(phrase, text)
+                if sex == "M":
+                    self.assertNotIn("гражданка", text)
+                    self.assertNotIn("уведомлена", text)
+                    self.assertNotIn("(а)", text)
+                # Слова, которые относятся не к клиенту, не трогаем.
+                self.assertIn("Потребитель ознакомлен с перечнем услуг", text)
+                self.assertIn("с уведомлением о вручении", text)
+
 
 if __name__ == "__main__":
     unittest.main()

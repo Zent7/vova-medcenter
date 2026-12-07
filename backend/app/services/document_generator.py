@@ -361,6 +361,69 @@ def _fill_contract_client_named_form(xml_text: str, context: dict[str, str]) -> 
     return CONTRACT_CLIENT_NAMED_PATTERN.sub(named_form, xml_text)
 
 
+# В согласиях договора («Я, гражданка …, настоящим уведомлена», «уведомлен(а)»)
+# слова написаны в женском роде или с «(а)»: согласуем их с полом клиента.
+# Без пола — обе формы, как у «именуем(ый/ая)». Word режет слова на куски
+# текста («З» + «арегистрирован» + «(» + «а» + «)»), поэтому между буквами
+# допускаем теги разметки.
+# (основа слова, его формы в шаблоне, окончание для муж / жен / без пола)
+CONTRACT_SEX_AGREEMENT_WORDS = (
+    ("граждан", ("ка", "ин(ка)"), {"муж": "ин", "жен": "ка", "": "ин(ка)"}),
+    ("уведомлен", ("а", "(а)"), {"муж": "", "жен": "а", "": "(а)"}),
+    ("ознакомлен", ("а", "(а)"), {"муж": "", "жен": "а", "": "(а)"}),
+    ("зарегистрирован", ("а", "(а)"), {"муж": "", "жен": "а", "": "(а)"}),
+)
+_XML_TAGS_PATTERN = r"(?:<[^>]+>)*"
+_XML_TAG_OR_CHAR = re.compile(r"<[^>]+>|.", re.S)
+
+
+def _tag_tolerant_pattern(text: str) -> str:
+    return _XML_TAGS_PATTERN.join(re.escape(char) for char in text)
+
+
+def _contract_sex_word_pattern(stem: str, template_endings: tuple[str, ...]) -> re.Pattern[str]:
+    first, rest = stem[0], stem[1:]
+    stem_pattern = f"[{first.upper()}{first}]" + _XML_TAGS_PATTERN + _tag_tolerant_pattern(rest)
+    endings_pattern = "|".join(
+        _tag_tolerant_pattern(ending) for ending in sorted(template_endings, key=len, reverse=True)
+    )
+    return re.compile(
+        r"(?<![А-Яа-яЁё])" + stem_pattern + _XML_TAGS_PATTERN + f"(?:{endings_pattern})" + r"(?![А-Яа-яЁё(])"
+    )
+
+
+def _replace_word_ending(matched_xml: str, stem_length: int, ending: str) -> str:
+    """Оставляет основу и все теги, а буквы окончания заменяет на ending."""
+
+    parts: list[str] = []
+    letters = 0
+    for piece in _XML_TAG_OR_CHAR.findall(matched_xml):
+        if piece.startswith("<") and len(piece) > 1:
+            parts.append(piece)
+            continue
+        letters += 1
+        if letters <= stem_length:
+            parts.append(piece)
+            if letters == stem_length:
+                parts.append(ending)
+    return "".join(parts)
+
+
+def _fill_contract_client_sex_forms(xml_text: str, context: dict[str, str]) -> str:
+    sex = str(context.get("Sex") or "").strip().casefold()
+    sex = sex if sex in {"муж", "жен"} else ""
+    for stem, template_endings, endings in CONTRACT_SEX_AGREEMENT_WORDS:
+        pattern = _contract_sex_word_pattern(stem, template_endings)
+        ending = endings[sex]
+        xml_text = pattern.sub(
+            lambda match, stem_length=len(stem), ending=ending: _replace_word_ending(
+                match.group(0), stem_length, ending
+            ),
+            xml_text,
+        )
+    return xml_text
+
+
 def _prof_29n_static_doctor_replacements(context: dict[str, str]) -> list[str]:
     return [
         _first_non_empty(context.get("Prof29ChairmanDoctor"), context.get("Doctor")),
@@ -815,6 +878,7 @@ def _generate_docx(
                     if cleanup_xml:
                         xml_text = _cleanup_contract_xml(xml_text)
                         xml_text = _fill_contract_client_named_form(xml_text, context)
+                        xml_text = _fill_contract_client_sex_forms(xml_text, context)
                     needs_tree_pass = (
                         "[" in xml_text
                         or _has_context_bookmarks(xml_text, context)
