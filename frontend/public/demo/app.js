@@ -520,6 +520,7 @@ const columnKeys = [
   "position",
   "workPlace",
   "agent",
+  "amount",
 ];
 
 const doctorRoleByExcelColumn = {
@@ -1708,6 +1709,63 @@ function calculateVisitAmountByIds(serviceIds = [], serviceDetails = {}) {
     const price = Number(detail.unitPrice ?? service?.price ?? 0);
     return total + price;
   }, 0);
+}
+
+// Цена услуги по «Услугам», без того, что оператор вписал в обращение. У водительской
+// справки цена зависит от категорий, а при лишении прав это цена «Водительской после
+// лишения» — те же правила, что подставляют цену в карточке клиента.
+function getServiceCatalogPrice(service, detail = {}) {
+  if (!service) return null;
+  const normalizedName = String(service.name || "").trim().toLowerCase();
+  const isRevocationService = typeof LICENSE_REVOCATION_SERVICE_NAMES !== "undefined"
+    && LICENSE_REVOCATION_SERVICE_NAMES.includes(normalizedName);
+  if (isDriverService(service) && !isRevocationService) {
+    if (detail.licenseRevoked && typeof getLicenseRevocationPrice === "function") {
+      return Number(getLicenseRevocationPrice());
+    }
+    const categories = normalizeDriverCategories(detail.categories || []);
+    if (categories.length) return getDriverCategoryPrice(categories);
+  }
+  return Number(service.price || 0);
+}
+
+// Сумма обращения по прайсу. null — посчитать нельзя (услуги не загружены или
+// какой-то услуги нет в справочнике), тогда сумму в журнале не подсвечиваем.
+function calculateVisitCatalogAmount(serviceIds = [], serviceDetails = {}) {
+  if (!serviceIds.length) return null;
+  let total = 0;
+  for (const serviceId of serviceIds) {
+    const service = getServiceById(serviceId);
+    if (!service) return null;
+    total += getServiceCatalogPrice(service, serviceDetails[String(serviceId)] || {});
+  }
+  return roundMoney(total);
+}
+
+// Столбец «Сумма» журнала: сколько оператор указал в обращении. Красным, когда
+// сумма не совпадает с ценой услуг по прайсу (например, водительская 4000 ₽, а
+// оператор поставил 2000 ₽).
+function getDashboardAmountMark(amount, catalogAmount) {
+  if (amount === null || amount === undefined || amount === "") return null;
+  const value = roundMoney(amount);
+  if (!Number.isFinite(value)) return null;
+  const mismatch = catalogAmount !== null && catalogAmount !== undefined
+    && Math.abs(value - roundMoney(catalogAmount)) >= 0.01;
+  return { value, catalogAmount: catalogAmount ?? null, mismatch };
+}
+
+function formatRubles(value) {
+  return `${Number(value || 0).toLocaleString("ru-RU")} ₽`;
+}
+
+function renderDashboardAmountCell(mark) {
+  if (!mark) return '<span class="dashboard-amount"></span>';
+  const title = mark.mismatch
+    ? `Указано ${formatRubles(mark.value)}, по прайсу ${formatRubles(mark.catalogAmount)}`
+    : mark.catalogAmount !== null
+      ? "Совпадает с ценой по прайсу"
+      : "";
+  return `<span class="dashboard-amount${mark.mismatch ? " dashboard-amount--mismatch" : ""}" title="${escapeHtml(title)}">${escapeHtml(formatRubles(mark.value))}</span>`;
 }
 
 function roundMoney(value) {
@@ -6726,8 +6784,22 @@ function buildExcelRows(clients) {
       position: client.profession || "",
       workPlace: client.workPlace || "",
       agent: client.agent || "",
+      amount: getDashboardRowAmountMark(client, localVisit, currentVisit),
     };
   });
+}
+
+// Сумма строки журнала. Своё обращение в памяти свежее строки с сервера (оператор
+// мог только что поменять сумму). Цену по прайсу считаем только по настоящему
+// обращению: у запасного набора услуг клиента нет категорий справки.
+function getDashboardRowAmountMark(client, localVisit, currentVisit) {
+  if (!client.encounterId && !localVisit) return null;
+  const amount = localVisit ? localVisit.amount : client.rawApiClient?.total_amount;
+  const pricedVisit = localVisit || (currentVisit?.backendId ? currentVisit : null);
+  const catalogAmount = pricedVisit && data.serverServicesLoaded
+    ? calculateVisitCatalogAmount(getSelectedVisitServiceIds(pricedVisit), getVisitServiceDetails(pricedVisit))
+    : null;
+  return getDashboardAmountMark(amount, catalogAmount);
 }
 
 function renderDoctorButton(label, selectedClient) {
@@ -7090,6 +7162,7 @@ function renderSketchHome() {
     "Должность",
     "Место работы",
     "Агент",
+    "Сумма",
   ];
   const tableLoading =
     data.backendSearchLoading ||
@@ -7239,6 +7312,7 @@ function renderSketchHome() {
                           <span>${renderDashboardCopyCell(row.position, "должность", "Должность скопирована")}</span>
                           <span>${renderDashboardCopyCell(row.workPlace, "место работы", "Место работы скопировано")}</span>
                           <span>${escapeHtml(row.agent)}</span>
+                          ${renderDashboardAmountCell(row.amount)}
                         </button>
                       `,
                     )

@@ -37,6 +37,7 @@
   --excel-col-position: clamp(110px, 7.2vw, 150px);
   --excel-col-workPlace: clamp(116px, 7.4vw, 160px);
   --excel-col-agent: clamp(110px, 7vw, 150px);
+  --excel-col-amount: clamp(84px, 5.4vw, 110px);
   --dashboard-shell-sticky-top: 44px;
   --dashboard-doctors-sticky-height: 43px;
   --dashboard-sticky-offset: 0px;
@@ -2703,7 +2704,8 @@ body[data-page="blanks"] .blanks-page__actions {
     var(--excel-col-note)
     var(--excel-col-position)
     var(--excel-col-workPlace)
-    var(--excel-col-agent);
+    var(--excel-col-agent)
+    var(--excel-col-amount);
   align-items: stretch;
 }
 
@@ -2925,6 +2927,19 @@ body[data-page="dashboard"] .sketch-table__grid--head > span {
 body[data-page="dashboard"] .sketch-table__grid--row > .excel-doctor-mark {
   font-size: 19px;
   font-weight: 700;
+}
+
+/* Сумма обращения в журнале. Красная — не совпадает с ценой услуг по прайсу. */
+.sketch-table__grid--row > .dashboard-amount {
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+
+.sketch-table__grid--row > .dashboard-amount--mismatch,
+.sketch-table__grid--active > .dashboard-amount--mismatch {
+  background: #fde2e1;
+  color: #b42318;
+  font-weight: 800;
 }
 
 .sketch-table__grid--skeleton {
