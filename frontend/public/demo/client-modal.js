@@ -36,6 +36,8 @@ const CLIENT_DRIVER_INDICATIONS = [
   "ТС мед. изд. для компенсации потери слуха",
 ];
 const CLIENT_ADDRESS_STORAGE_KEY = "vova-medcenter-address-suggestions-v1";
+// Район принадлежит улице, а не городу: в одном городе улицы разных районов.
+const CLIENT_STREET_DISTRICT_STORAGE_KEY = "vova-medcenter-street-districts-v1";
 const CLIENT_ISSUED_BY_STORAGE_KEY = "vova-medcenter-issued-by-suggestions-v1";
 const CLIENT_RECENT_FIELDS_STORAGE_KEY = "vova-medcenter-client-recent-fields-v1";
 const CLIENT_DEFAULT_COUNTRY = "Россия";
@@ -107,7 +109,44 @@ function saveClientAddressSuggestion(entry = {}) {
   const existing = loadClientAddressSuggestions().filter((item) => String(item.city || "").toLowerCase() !== city.toLowerCase());
   window.localStorage?.setItem(CLIENT_ADDRESS_STORAGE_KEY, JSON.stringify([nextEntry, ...existing].slice(0, 60)));
 }
-
+
+// «г. Санкт-Петербург» и «санкт-петербург», «Ёлочная» и «Елочная» — одно и то же.
+function normalizeClientPlaceName(value = "") {
+  return String(value || "")
+    .trim()
+    .toLocaleLowerCase("ru-RU")
+    .replace(/ё/g, "е")
+    .replace(/^(г\.|город\s)\s*/, "")
+    .replace(/\s+/g, " ");
+}
+
+function loadClientStreetDistricts() {
+  try {
+    const parsed = JSON.parse(window.localStorage?.getItem(CLIENT_STREET_DISTRICT_STORAGE_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed.filter((item) => item && item.street) : [];
+  } catch {
+    return [];
+  }
+}
+
+// Запоминает район улицы, когда карточку сохранили с улицей и районом.
+function saveClientStreetDistrict(entry = {}) {
+  const street = String(entry.street || "").trim();
+  const district = String(entry.district || "").trim();
+  if (!street || !district) return;
+  const nextEntry = {
+    city: String(entry.city || "").trim(),
+    streetType: String(entry.streetType || "").trim(),
+    street,
+    district,
+  };
+  const key = `${normalizeClientPlaceName(nextEntry.city)}|${normalizeClientPlaceName(street)}`;
+  const existing = loadClientStreetDistricts().filter(
+    (item) => `${normalizeClientPlaceName(item.city)}|${normalizeClientPlaceName(item.street)}` !== key,
+  );
+  window.localStorage?.setItem(CLIENT_STREET_DISTRICT_STORAGE_KEY, JSON.stringify([nextEntry, ...existing].slice(0, 400)));
+}
+
 function loadClientIssuedBySuggestions() {
   try {
     const parsed = JSON.parse(window.localStorage?.getItem(CLIENT_ISSUED_BY_STORAGE_KEY) || "[]");
@@ -446,12 +485,66 @@ function getClientAddressOptions() {
   return Array.from(byCity.values());
 }
 
+// Улицы, которые уже вводили: город, улица (без типа), тип и район. Свежие
+// сохранения идут первыми, потом адреса клиентов из базы.
+function getClientStreetOptions() {
+  const seen = new Set();
+  const result = [];
+  const add = (item) => {
+    const parsedStreet = splitClientStreetType(String(item?.street || "").trim());
+    const street = parsedStreet.name;
+    if (!street) return;
+    const city = String(item.city || "").trim();
+    const district = String(item.district || "").trim();
+    const key = `${normalizeClientPlaceName(city)}|${normalizeClientPlaceName(street)}`;
+    if (seen.has(key)) {
+      // Тот же адрес без района не прячет район, известный из другой записи.
+      const known = result.find((entry) => entry.key === key);
+      if (known && !known.district && district) known.district = district;
+      return;
+    }
+    seen.add(key);
+    result.push({ key, city, street, streetType: String(item.streetType || "").trim() || parsedStreet.type, district });
+  };
+  loadClientStreetDistricts().forEach(add);
+  loadClientAddressSuggestions().forEach(add);
+  getClientAddressSuggestionsFromClients().forEach(add);
+  return result;
+}
+
+// Район улицы в этом городе. Без города — только если у всех таких улиц
+// один и тот же район: улица Ленина есть в каждом городе.
+function findClientStreetEntry(city = "", street = "", options = getClientStreetOptions()) {
+  const streetKey = normalizeClientPlaceName(splitClientStreetType(street).name);
+  if (!streetKey) return null;
+  const sameStreet = options.filter((item) => normalizeClientPlaceName(item.street) === streetKey && item.district);
+  const cityKey = normalizeClientPlaceName(city);
+  if (cityKey) return sameStreet.find((item) => normalizeClientPlaceName(item.city) === cityKey) || null;
+  const districts = new Set(sameStreet.map((item) => normalizeClientPlaceName(item.district)));
+  return districts.size === 1 ? sameStreet[0] : null;
+}
+
+// Подсказки улиц: при выбранном городе — только его улицы, рядом их район.
+function renderClientStreetDatalistOptions(city = "", options = getClientStreetOptions()) {
+  const cityKey = normalizeClientPlaceName(city);
+  const list = cityKey ? options.filter((item) => normalizeClientPlaceName(item.city) === cityKey) : options;
+  const values = new Set();
+  return list
+    .filter((item) => {
+      const value = `${normalizeClientPlaceName(item.street)}|${cityKey ? "" : normalizeClientPlaceName(item.district)}`;
+      if (values.has(value)) return false;
+      values.add(value);
+      return true;
+    })
+    .map((item) => {
+      const label = cityKey ? item.district : [item.district, item.city].filter(Boolean).join(", ");
+      return `<option value="${escapeHtml(item.street)}">${escapeHtml(label)}</option>`;
+    })
+    .join("");
+}
+
 function renderClientAddressDatalists() {
   const options = getClientAddressOptions();
-  const streetOptions = [...loadClientAddressSuggestions(), ...getClientAddressSuggestionsFromClients()]
-    .map((item) => splitClientStreetType(String(item.street || "").trim()).name)
-    .filter(Boolean)
-    .filter((value, index, list) => list.indexOf(value) === index);
   const subjectOptions = getClientAddressFieldOptions("subject");
   const districtOptions = getClientAddressFieldOptions("district");
   const issuedByOptions = getClientIssuedByOptions();
@@ -465,7 +558,7 @@ function renderClientAddressDatalists() {
     </datalist>
 
     <datalist id="clientCitySuggestions">
-      ${options.map((item) => `<option value="${escapeHtml(item.city)}">${escapeHtml([item.subject, item.district].filter(Boolean).join(", "))}</option>`).join("")}
+      ${options.map((item) => `<option value="${escapeHtml(item.city)}">${escapeHtml(item.subject || "")}</option>`).join("")}
     </datalist>
 
     <datalist id="clientSubjectSuggestions">
@@ -477,7 +570,7 @@ function renderClientAddressDatalists() {
     </datalist>
 
     <datalist id="clientStreetSuggestions">
-      ${streetOptions.map((street) => `<option value="${escapeHtml(street)}"></option>`).join("")}
+      ${renderClientStreetDatalistOptions()}
     </datalist>
 
     <datalist id="clientIssuedBySuggestions">
@@ -511,39 +604,54 @@ function bindClientAddressAutocomplete(form, { defaultCountry = true } = {}) {
     countryInput.value = CLIENT_DEFAULT_COUNTRY;
   }
 
-  // Регион и район, набранные руками, город не перезаписывает: раньше
-  // подсказка для Санкт-Петербурга стирала введённый район.
-  [subjectInput, districtInput].forEach((input) => {
-    input.addEventListener("input", () => {
-      delete input.dataset.autofilled;
-    });
-  });
-
-  const applyPreset = () => {
-    const city = String(cityInput.value || "").trim().toLowerCase();
-    const preset = getClientAddressOptions().find((item) => String(item.city || "").trim().toLowerCase() === city);
-    if (!preset) {
-      if (subjectInput.dataset.autofilled === "true") subjectInput.value = "";
-      if (districtInput.dataset.autofilled === "true") districtInput.value = "";
-      delete subjectInput.dataset.autofilled;
-      delete districtInput.dataset.autofilled;
-      return;
-    }
-
-    [
-      [subjectInput, preset.subject],
-      [districtInput, preset.district],
-    ].forEach(([input, value]) => {
-      if (String(input.value || "").trim() && input.dataset.autofilled !== "true") return;
-      input.value = value || "";
-      input.dataset.autofilled = "true";
-    });
-  };
-
-  cityInput.addEventListener("input", applyPreset);
-  cityInput.addEventListener("change", applyPreset);
-  cityInput.addEventListener("blur", applyPreset);
-
+  // Регион и район, набранные руками, подсказка не перезаписывает: раньше
+  // подсказка для Санкт-Петербурга стирала введённый район.  [subjectInput, districtInput].forEach((input) => {    input.addEventListener("input", () => {      delete input.dataset.autofilled;    });  });  // Город подставляет только субъект РФ. Район зависит от улицы, а не от
+  // города: у Санкт-Петербурга их десятки.
+  const applyCitySubject = () => {
+    const city = normalizeClientPlaceName(cityInput.value);
+    const preset = city ? getClientAddressOptions().find((item) => normalizeClientPlaceName(item.city) === city) : null;
+    if (!preset?.subject) {
+      if (subjectInput.dataset.autofilled === "true") subjectInput.value = "";      delete subjectInput.dataset.autofilled;      return;    }    if (String(subjectInput.value || "").trim() && subjectInput.dataset.autofilled !== "true") return;
+    subjectInput.value = preset.subject;
+    subjectInput.dataset.autofilled = "true";
+  };  // Улица, которую уже вводили в этом городе, ставит свой район (и тип улицы,
+  // если он не выбран).
+  const streetInput = form.elements.street;
+  const streetTypeInput = form.elements.streetType;
+  const streetDatalist = form.querySelector("#clientStreetSuggestions");
+  const streetOptions = getClientStreetOptions();
+  const applyStreetDistrict = () => {
+    if (!streetInput) return;
+    const entry = findClientStreetEntry(cityInput.value, streetInput.value, streetOptions);
+    if (!entry) {
+      if (districtInput.dataset.autofilled === "true") districtInput.value = "";
+      delete districtInput.dataset.autofilled;
+      return;
+    }
+    if (!String(districtInput.value || "").trim() || districtInput.dataset.autofilled === "true") {
+      districtInput.value = entry.district;
+      districtInput.dataset.autofilled = "true";
+    }
+    if (streetTypeInput && !streetTypeInput.value && entry.streetType) {
+      const hasOption = Array.from(streetTypeInput.options || []).some((option) => option.value === entry.streetType);
+      if (hasOption) streetTypeInput.value = entry.streetType;
+    }
+  };
+  const refreshStreetDatalist = () => {
+    if (streetDatalist) streetDatalist.innerHTML = renderClientStreetDatalistOptions(cityInput.value, streetOptions);
+  };
+  const onCityChange = () => {
+    applyCitySubject();
+    refreshStreetDatalist();
+    applyStreetDistrict();
+  };
+  cityInput.addEventListener("input", onCityChange);
+  cityInput.addEventListener("change", onCityChange);
+  cityInput.addEventListener("blur", onCityChange);
+  streetInput?.addEventListener("input", applyStreetDistrict);
+  streetInput?.addEventListener("change", applyStreetDistrict);
+  refreshStreetDatalist();
+
   const saveCurrentAddress = () => {
     saveClientAddressSuggestion({
       subject: form.elements.subject?.value,
@@ -1868,6 +1976,12 @@ function openClientModal(clientId = null, options = {}) {
         district: formData.get("district"),
         city: formData.get("city"),
         street: splitClientStreetType(streetValue).name,
+      });
+      saveClientStreetDistrict({
+        city: formData.get("city"),
+        streetType: splitClientStreetType(streetValue).type,
+        street: splitClientStreetType(streetValue).name,
+        district: formData.get("district"),
       });
       saveClientIssuedBySuggestion(formData.get("issuedBy"));
       rememberClientRecentFields({

@@ -164,8 +164,10 @@ test("карточка клиента собирает адрес с типом 
   assert.match(modalSource, /<span>Тип улицы<\/span>\s*<select name="streetType">/);
 });
 
-test("автозаполнение по городу не стирает район и регион, набранные руками", () => {
-  assert.match(modalSource, /if \(String\(input\.value \|\| ""\)\.trim\(\) && input\.dataset\.autofilled !== "true"\) return;/);
+test("автозаполнение не стирает район и регион, набранные руками", () => {
+  // Город ставит только регион, улица — район; поведение проверяет client-street-district.test.mjs.
+  assert.match(modalSource, /if \(String\(subjectInput\.value \|\| ""\)\.trim\(\) && subjectInput\.dataset\.autofilled !== "true"\) return;/);
+  assert.match(modalSource, /if \(!String\(districtInput\.value \|\| ""\)\.trim\(\) \|\| districtInput\.dataset\.autofilled === "true"\) \{/);
 });
 
 test("амбулаторный лист разбирает адрес со страной тем же кодом", () => {
