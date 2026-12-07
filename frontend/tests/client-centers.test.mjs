@@ -187,7 +187,8 @@ test("центры клиента приходят с сервера списк�
 test("список клиентов просит у сервера только клиентов центров сотрудника", () => {
   const loader = extractFrom(appSource, "loadClientsFromBackend");
   assert.match(loader, /ensureCentersLoaded\(\)/);
-  assert.match(loader, /params\.append\("center_ids"/);
+  assert.match(loader, /buildDashboardEncounterRowsUrl\(/);
+  assert.match(extractFrom(appSource, "buildDashboardEncounterRowsUrl"), /params\.append\("center_ids"/);
 });
 
 test("при смене центра и входе список клиентов загружается заново", () => {

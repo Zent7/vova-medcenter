@@ -213,6 +213,12 @@ let renderAppSkipped = false;
 let dashboardOverlayWasOpen = false;
 let clientSearchRequestId = 0;
 let clientSearchAbortController = null;
+// Тихое обновление Главной (см. refreshDashboardQuietly).
+const DASHBOARD_AUTO_REFRESH_INTERVAL_MS = 3000;
+const DASHBOARD_AUTO_REFRESH_USER_IDLE_MS = 1500;
+let dashboardRowsSnapshot = { url: "", text: "" };
+let dashboardAutoRefreshRunning = false;
+let dashboardLastUserActionAt = 0;
 let clientRowClickTimer = null;
 const doctorDirectorySavePromises = new Map();
 // Номер последнего запроса календаря: ответы прошлых медцентров отбрасываем.
@@ -415,6 +421,7 @@ loadColumnWidths();
 initializeFallbackServiceCatalog();
 applyPersistedDemoState();
 startAuthIdleWatch();
+startDashboardAutoRefresh();
 
 const pageTitle = document.getElementById("page-title");
 const navRoot = document.getElementById("nav");
@@ -4361,6 +4368,8 @@ function upsertClientInMemory(client) {
   if (!hasDashboardRow) {
     data.backendClients.unshift(mappedClient);
   }
+  // Таблица изменена на месте: следующее тихое обновление сверит ее с сервером заново.
+  dashboardRowsSnapshot = { url: "", text: "" };
 
   invalidateClientPool();
   return mappedClient;
@@ -5389,10 +5398,45 @@ function areDashboardDoctorStatusesReady(clients) {
   });
 }
 
-async function loadDashboardDoctorStatuses(clients, { render = true } = {}) {
+// quiet: фоновое обновление Главной — без перерисовки до ответа, без текста
+// ошибки и с перерисовкой, только если отметки врачей изменились.
+async function loadDashboardDoctorStatuses(clients, { render = true, quiet = false } = {}) {
   const items = Array.isArray(clients) ? clients.filter(Boolean) : [];
   const ids = Array.from(new Set(items.map((item) => item?.backendId || item?.id).filter(Boolean)));
   const encounterIds = Array.from(new Set(items.map((item) => item?.encounterId).filter(Boolean)));
+  if (quiet) {
+    if (!ids.length) return;
+    const requestId = ++data.dashboardDoctorStatusesRequestId;
+    try {
+      const params = [
+        ...ids.map((id) => `client_ids=${encodeURIComponent(id)}`),
+        ...encounterIds.map((id) => `encounter_ids=${encodeURIComponent(id)}`),
+      ].join("&");
+      const statuses = await apiRequest(`/dashboard/client-doctor-statuses?${params}`);
+      if (requestId !== data.dashboardDoctorStatusesRequestId) return;
+      const nextStatuses = { ...data.dashboardDoctorStatuses };
+      items.forEach((item) => {
+        const key = getDashboardDoctorStatusStorageKey(item);
+        if (!key) return;
+        nextStatuses[key] = mapDashboardDoctorStatus(
+          { client_id: item?.backendId || item?.id, encounter_id: item?.encounterId || null },
+          nextStatuses[key],
+        );
+      });
+      for (const status of Array.isArray(statuses) ? statuses : []) {
+        const key = getDashboardDoctorStatusStorageKey(status);
+        if (!key) continue;
+        nextStatuses[key] = mapDashboardDoctorStatus(status, nextStatuses[key]);
+      }
+      if (JSON.stringify(nextStatuses) === JSON.stringify(data.dashboardDoctorStatuses)) return;
+      data.dashboardDoctorStatuses = nextStatuses;
+      data.dashboardDoctorStatusesError = "";
+      if (canRefreshDashboardQuietly()) renderDashboardKeepingScroll();
+    } catch (error) {
+      console.warn("Quiet dashboard doctor statuses refresh failed", error);
+    }
+    return;
+  }
   if (!ids.length) {
     data.dashboardDoctorStatusesLoading = false;
     data.dashboardDoctorStatusesError = "";
@@ -6415,16 +6459,27 @@ function getNewEncounterTargetClient() {
   return getClientPool().find((client) => String(client.id) === String(targetRow.id)) || targetRow;
 }
 
+function getDashboardEncounterDateRange() {
+  if (appState.clientPeriodFilterApplied !== true) return { encounterDateFrom: "", encounterDateTo: "" };
+  const legacyEncounterDate = parseRuDateToIso(appState.clientEncounterDate, "");
+  return {
+    encounterDateFrom: parseRuDateToIso(appState.clientEncounterDateFrom || legacyEncounterDate, ""),
+    encounterDateTo: parseRuDateToIso(appState.clientEncounterDateTo || legacyEncounterDate, ""),
+  };
+}
+
+function buildDashboardEncounterRowsUrl(search, { encounterDateFrom = "", encounterDateTo = "" } = {}) {
+  const params = new URLSearchParams({ limit: String(DASHBOARD_CLIENT_LOAD_LIMIT) });
+  if (search) params.set("search", search);
+  if (encounterDateFrom) params.set("encounter_date_from", encounterDateFrom);
+  if (encounterDateTo) params.set("encounter_date_to", encounterDateTo);
+  getClientBaseCenterIds().forEach((centerId) => params.append("center_ids", String(centerId)));
+  return `${API_BASE_URL}/dashboard/encounter-rows?${params.toString()}`;
+}
+
 async function loadClientsFromBackend(searchValue) {
   const search = String(searchValue || "").trim();
-  const shouldFilterByEncounterDate = appState.clientPeriodFilterApplied === true;
-  const legacyEncounterDate = shouldFilterByEncounterDate ? parseRuDateToIso(appState.clientEncounterDate, "") : "";
-  const encounterDateFrom = shouldFilterByEncounterDate
-    ? parseRuDateToIso(appState.clientEncounterDateFrom || legacyEncounterDate, "")
-    : "";
-  const encounterDateTo = shouldFilterByEncounterDate
-    ? parseRuDateToIso(appState.clientEncounterDateTo || legacyEncounterDate, "")
-    : "";
+  const { encounterDateFrom, encounterDateTo } = getDashboardEncounterDateRange();
   const requestId = ++clientSearchRequestId;
   clientSearchAbortController?.abort();
   const abortController = new AbortController();
@@ -6438,17 +6493,14 @@ async function loadClientsFromBackend(searchValue) {
     // Список центров нужен, чтобы попросить у сервера клиентов только своих центров.
     await ensureCentersLoaded().catch(() => []);
     if (requestId !== clientSearchRequestId) return;
-    const params = new URLSearchParams({ limit: String(DASHBOARD_CLIENT_LOAD_LIMIT) });
-    if (search) params.set("search", search);
-    if (encounterDateFrom) params.set("encounter_date_from", encounterDateFrom);
-    if (encounterDateTo) params.set("encounter_date_to", encounterDateTo);
-    getClientBaseCenterIds().forEach((centerId) => params.append("center_ids", String(centerId)));
-    const url = `${API_BASE_URL}/dashboard/encounter-rows?${params.toString()}`;
+    const url = buildDashboardEncounterRowsUrl(search, { encounterDateFrom, encounterDateTo });
     const response = await fetch(url, { headers: getDemoAuthHeaders(), signal: abortController.signal });
     if (response.status === 401) window.setTimeout(handleSessionEndedByServer, 0);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const clients = await response.json();
+    const responseText = await response.text();
+    const clients = JSON.parse(responseText);
     if (requestId !== clientSearchRequestId) return;
+    dashboardRowsSnapshot = { url, text: responseText };
 
     const mappedClients = Array.isArray(clients) ? clients.map(mapApiClient) : [];
     data.backendClients = mergeDashboardPinnedClients(mappedClients);
@@ -6486,6 +6538,98 @@ function scheduleClientSearch(searchValue, { render = true, clearPinned = true }
   clientSearchTimer = window.setTimeout(() => {
     loadClientsFromBackend(searchValue);
   }, 250);
+}
+
+// Главную обновляем сами: оператор заводит людей на одном компьютере, а врач
+// на другом не видел их, пока не перезагрузит программу (декабрь 2026).
+// Раз в несколько секунд тихо спрашиваем сервер тот же список, что на экране,
+// и перерисовываем таблицу только если он изменился. Пока сотрудник что-то
+// делает на Главной (печатает, щелкает, выделяет текст, открыто окно),
+// обновление ждет: перерисовка сбила бы ему ввод или двойной щелчок.
+// Настройки и состояние — в начале файла, рядом с остальными переменными поиска.
+
+function markDashboardUserAction() {
+  dashboardLastUserActionAt = Date.now();
+}
+
+function canRefreshDashboardQuietly() {
+  if (!appState.auth?.accessToken) return false;
+  if (appState.page !== "dashboard") return false;
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
+  if (!data.backendClientsLoaded || data.backendSearchLoading || clientSearchAbortController) return false;
+  if (isDashboardOverlayOpen()) return false;
+  if (Date.now() - dashboardLastUserActionAt < DASHBOARD_AUTO_REFRESH_USER_IDLE_MS) return false;
+  const active = document.activeElement;
+  const isEditable = active && (/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) || active.isContentEditable);
+  if (isEditable && contentRoot?.contains(active)) {
+    // Поиск держит фокус всегда, его перерисовка не мешает, если введенный
+    // текст уже ушел в запрос. Любое другое поле (даты периода) — ждем.
+    if (active.id !== "clientSearchInput") return false;
+    if (String(active.value || "").trim() !== String(appState.clientSearch || "").trim()) return false;
+  }
+  const selection = window.getSelection?.();
+  if (selection && !selection.isCollapsed && contentRoot?.contains(selection.anchorNode)) return false;
+  return true;
+}
+
+function renderDashboardKeepingScroll() {
+  const tableScroll = contentRoot?.querySelector("[data-dashboard-table-scroll]");
+  const scrollLeft = tableScroll ? tableScroll.scrollLeft : 0;
+  const scrollTop = tableScroll ? tableScroll.scrollTop : 0;
+  const windowScrollY = window.scrollY;
+  renderApp();
+  const nextTableScroll = contentRoot?.querySelector("[data-dashboard-table-scroll]");
+  const nextHeadScroll = contentRoot?.querySelector("[data-dashboard-head-scroll]");
+  if (nextTableScroll) {
+    nextTableScroll.scrollLeft = scrollLeft;
+    nextTableScroll.scrollTop = scrollTop;
+  }
+  if (nextHeadScroll) nextHeadScroll.scrollLeft = scrollLeft;
+  if (window.scrollY !== windowScrollY) window.scrollTo({ top: windowScrollY, behavior: "auto" });
+}
+
+async function refreshDashboardQuietly() {
+  if (dashboardAutoRefreshRunning || !canRefreshDashboardQuietly()) return;
+  dashboardAutoRefreshRunning = true;
+  const requestIdAtStart = clientSearchRequestId;
+  const search = String(appState.clientSearch || "").trim();
+  try {
+    const url = buildDashboardEncounterRowsUrl(search, getDashboardEncounterDateRange());
+    const response = await fetch(url, { headers: getDemoAuthHeaders() });
+    if (response.status === 401) {
+      window.setTimeout(handleSessionEndedByServer, 0);
+      return;
+    }
+    if (!response.ok) return;
+    const text = await response.text();
+    // Пока шел запрос, сотрудник мог начать поиск или уйти с Главной.
+    if (requestIdAtStart !== clientSearchRequestId || !canRefreshDashboardQuietly()) return;
+    if (dashboardRowsSnapshot.url === url && dashboardRowsSnapshot.text === text) {
+      await loadDashboardDoctorStatuses(getVisibleDashboardClients(), { quiet: true });
+      return;
+    }
+    const clients = JSON.parse(text);
+    dashboardRowsSnapshot = { url, text };
+    data.backendClients = mergeDashboardPinnedClients(Array.isArray(clients) ? clients.map(mapApiClient) : []);
+    invalidateClientPool();
+    renderDashboardKeepingScroll();
+    await loadDashboardDoctorStatuses(getVisibleDashboardClients(), { quiet: true });
+  } catch (error) {
+    // Сеть моргнула — попробуем на следующем такте, на экране ничего не меняем.
+    console.warn("Dashboard auto refresh failed", error);
+  } finally {
+    dashboardAutoRefreshRunning = false;
+  }
+}
+
+function startDashboardAutoRefresh() {
+  ["pointerdown", "keydown", "wheel", "touchstart"].forEach((eventName) => {
+    window.addEventListener(eventName, markDashboardUserAction, { capture: true, passive: true });
+  });
+  window.setInterval(() => void refreshDashboardQuietly(), DASHBOARD_AUTO_REFRESH_INTERVAL_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void refreshDashboardQuietly();
+  });
 }
 
 function formatClientSearchInputValue(value = "") {
@@ -7207,6 +7351,7 @@ function renderSketchHome() {
                 <input id="clientSearchInput" value="${escapeHtml(appState.clientSearch)}" placeholder="ФИО, номер справки, место работы, агент" autocapitalize="words" />
               </label>
               <div class="sketch-toolbar__actions">
+                <button class="ghost-button" id="refreshDashboardButton" type="button" title="Загрузить свежий список: новые клиенты и отметки врачей. Список и так обновляется сам каждые несколько секунд">Обновить</button>
                 <button class="primary-button" id="addClientButton" type="button" title="Создать новую карточку пациента">Новый клиент</button>
                 ${renderPrintContractButtons({
                   id: "printSelectedClientContractButton",
@@ -13922,6 +14067,10 @@ function bindContentEvents() {
       window.scrollTo({ top: 0, behavior: "auto" });
       await statusesLoaded;
     });
+  });
+
+  document.getElementById("refreshDashboardButton")?.addEventListener("click", () => {
+    void loadClientsFromBackend(appState.clientSearch);
   });
 
   const addClientButton = document.getElementById("addClientButton");
