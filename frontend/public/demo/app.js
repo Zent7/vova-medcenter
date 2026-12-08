@@ -3846,12 +3846,62 @@ function isSupersededXmlDocument(documentItem) {
   return String(documentItem?.fileDeleteReason || "") === "rebuilt";
 }
 
+const OFFICE_FILE_NAME_TRANSLIT = {
+  а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m",
+  н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sch",
+  ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya",
+};
+
+// Короткое латинское имя файла для ссылки в Word/Excel: «скк 070 новый формат_5_….xls» → «skk_070_novyy_format_5_….xls».
+// Excel не открывает файл, если адрес длиннее ~218 символов, а русское имя в адресе
+// раздувается в %D1%81… — каждая буква по 6 символов. Сервер выдаёт файл по токену, имя в адресе ему не важно.
+function buildOfficeSafeFileName(fileName = "") {
+  const name = String(fileName || "").split(/[\\/]/).pop();
+  const dot = name.lastIndexOf(".");
+  const extension = dot > 0 ? name.slice(dot + 1).toLowerCase().replace(/[^a-z0-9]/g, "") : "";
+  const stem = (dot > 0 ? name.slice(0, dot) : name)
+    .toLowerCase()
+    .split("")
+    .map((char) => OFFICE_FILE_NAME_TRANSLIT[char] ?? char)
+    .join("")
+    .replace(/[^a-z0-9_-]+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^[_-]+|[_-]+$/g, "")
+    .slice(0, 60);
+  return `${stem || "document"}${extension ? `.${extension}` : ""}`;
+}
+
+// Адрес временной ссылки для Word/Excel: последний сегмент пути заменяется латинским именем,
+// а адрес кодируется один раз (раньше encodeURI кодировал уже закодированный %D0… повторно в %25D0…).
+function buildOfficeFileUrl(fileUrl) {
+  const text = String(fileUrl || "");
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    return encodeURI(text);
+  }
+  const segments = url.pathname.split("/");
+  const last = segments.length - 1;
+  if (segments[last] && /\/print-ticket\//.test(url.pathname)) {
+    let decoded = segments[last];
+    try {
+      decoded = decodeURIComponent(decoded);
+    } catch {
+      // имя уже в виде как есть
+    }
+    segments[last] = buildOfficeSafeFileName(decoded);
+    url.pathname = segments.join("/");
+  }
+  return url.href;
+}
+
 function buildWordProtocolUrl(fileUrl) {
-  return `ms-word:ofv|u|${encodeURI(fileUrl)}`;
+  return `ms-word:ofv|u|${buildOfficeFileUrl(fileUrl)}`;
 }
 
 function buildExcelProtocolUrl(fileUrl) {
-  return `ms-excel:ofv|u|${encodeURI(fileUrl)}`;
+  return `ms-excel:ofv|u|${buildOfficeFileUrl(fileUrl)}`;
 }
 
 // Офисный файл открываем в самой программе по протоколу: печать тогда обычная, через Ctrl+P.

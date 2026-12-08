@@ -31,6 +31,8 @@ const DECLARATIONS = [
   "escapeHtml",
   "isWordDocumentFile",
   "isExcelDocumentFile",
+  "buildOfficeSafeFileName",
+  "buildOfficeFileUrl",
   "buildWordProtocolUrl",
   "buildExcelProtocolUrl",
   "getOfficeDocumentTarget",
@@ -44,11 +46,14 @@ function loadDocumentFunctions(page) {
   return new Function(
     "window",
     `const OFFICE_DOCUMENT_TAB_CLOSE_SECONDS = 8;
+const OFFICE_FILE_NAME_TRANSLIT = ${appSource.match(/const OFFICE_FILE_NAME_TRANSLIT = (\{[\s\S]*?\});/)[1]};
 ${DECLARATIONS.map(extractDeclaration).join("\n\n")}
 return {
   escapeHtml,
   isWordDocumentFile,
   isExcelDocumentFile,
+  buildOfficeSafeFileName,
+  buildOfficeFileUrl,
   buildWordProtocolUrl,
   buildExcelProtocolUrl,
   getOfficeDocumentTarget,
@@ -111,6 +116,8 @@ function makeTargetWindow() {
 
 const EXCEL_URL = "https://vova-medcenter.ravil.space/api/v1/documents/print-ticket/abc123/Бланк ВУ.xls";
 const WORD_URL = "https://vova-medcenter.ravil.space/api/v1/documents/print-ticket/abc123/Справка.docx";
+const EXCEL_OFFICE_URL = "https://vova-medcenter.ravil.space/api/v1/documents/print-ticket/abc123/blank_vu.xls";
+const WORD_OFFICE_URL = "https://vova-medcenter.ravil.space/api/v1/documents/print-ticket/abc123/spravka.docx";
 const PDF_URL = "https://vova-medcenter.ravil.space/api/v1/documents/print-ticket/abc123/Выписка.pdf";
 
 test("xls и xlsx распознаются как файлы Excel, остальные нет", () => {
@@ -125,21 +132,21 @@ test("xls и xlsx распознаются как файлы Excel, осталь
 
 test("ссылка для Excel открывает файл по протоколу ms-excel в режиме просмотра", () => {
   const { buildExcelProtocolUrl } = loadDocumentFunctions(makePage());
-  assert.equal(buildExcelProtocolUrl(EXCEL_URL), `ms-excel:ofv|u|${encodeURI(EXCEL_URL)}`);
+  assert.equal(buildExcelProtocolUrl(EXCEL_URL), `ms-excel:ofv|u|${EXCEL_OFFICE_URL}`);
 });
 
 test("без окна документа бланк xls уходит в Excel, а не в загрузку файла", () => {
   const page = makePage();
   const { openDocumentFileUrl } = loadDocumentFunctions(page);
   openDocumentFileUrl(EXCEL_URL, { fileName: "Бланк ВУ.xls" });
-  assert.equal(page.location.href, `ms-excel:ofv|u|${encodeURI(EXCEL_URL)}`);
+  assert.equal(page.location.href, `ms-excel:ofv|u|${EXCEL_OFFICE_URL}`);
 });
 
 test("Word по-прежнему открывается в Word", () => {
   const page = makePage();
   const { openDocumentFileUrl } = loadDocumentFunctions(page);
   openDocumentFileUrl(WORD_URL, { file_name: "Справка.docx" });
-  assert.equal(page.location.href, `ms-word:ofv|u|${encodeURI(WORD_URL)}`);
+  assert.equal(page.location.href, `ms-word:ofv|u|${WORD_OFFICE_URL}`);
 });
 
 test("прочие файлы открываются по обычной ссылке", () => {
@@ -154,7 +161,7 @@ test("окно документа для Excel ведёт в Excel и даёт �
   const target = makeTargetWindow();
   openDocumentFileUrl(EXCEL_URL, { fileName: "Бланк ВУ.xls" }, target);
 
-  const excelUrl = `ms-excel:ofv|u|${encodeURI(EXCEL_URL)}`;
+  const excelUrl = `ms-excel:ofv|u|${EXCEL_OFFICE_URL}`;
   assert.equal(target.location.href, excelUrl);
   assert.match(target.html, /Открываем документ в Microsoft Excel\./);
   assert.ok(target.html.includes(`href="${excelUrl}"`));
@@ -170,7 +177,7 @@ test("окно документа для Word показывает прежни�
   const target = makeTargetWindow();
   openDocumentFileUrl(WORD_URL, { fileName: "Справка.docx" }, target);
 
-  assert.equal(target.location.href, `ms-word:ofv|u|${encodeURI(WORD_URL)}`);
+  assert.equal(target.location.href, `ms-word:ofv|u|${WORD_OFFICE_URL}`);
   assert.match(target.html, /Открываем справку в Microsoft Word\./);
   assert.match(target.html, />Открыть в Microsoft Word</);
   assert.match(target.html, /Если Word не открылся автоматически/);
@@ -246,4 +253,27 @@ test("PDF остаётся во вкладке: его печатают отту
   openDocumentFileUrl(PDF_URL, { fileName: "Выписка.pdf" }, target);
   assert.equal(target.location.href, PDF_URL);
   assert.equal(page.timers.size, 0);
+});
+
+test("для Excel адрес короткий, латинский и закодирован один раз", () => {
+  const { buildExcelProtocolUrl, buildOfficeSafeFileName } = loadDocumentFunctions(makePage());
+  const longName = "скк 070 новый формат_12345_20261208_101500.xls";
+  const encoded = `https://demo.med-center.online/api/v1/print-ticket/${"t".repeat(43)}/${encodeURIComponent(longName)}`;
+  const url = buildExcelProtocolUrl(encoded);
+  assert.equal(
+    url,
+    `ms-excel:ofv|u|https://demo.med-center.online/api/v1/print-ticket/${"t".repeat(43)}/skk_070_novyy_format_12345_20261208_101500.xls`,
+  );
+  assert.doesNotMatch(url, /%/);
+  assert.ok(url.length < 218, `адрес ${url.length} символов`);
+  assert.equal(buildOfficeSafeFileName("гт.XLS"), "gt.xls");
+  assert.equal(buildOfficeSafeFileName("№.xls"), "document.xls");
+});
+
+test("адрес не временной ссылки не меняется, кроме кодирования", () => {
+  const { buildOfficeFileUrl } = loadDocumentFunctions(makePage());
+  assert.equal(
+    buildOfficeFileUrl("https://x.test/api/v1/documents/generated/a%20b.xls?inline=1"),
+    "https://x.test/api/v1/documents/generated/a%20b.xls?inline=1",
+  );
 });
