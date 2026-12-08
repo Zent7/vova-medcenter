@@ -100,6 +100,24 @@ test("в списке все услуги по алфавиту, выбранн�
   assert.match(html, /<option value="7" selected>ЛМК<\/option>/);
 });
 
+test("одноимённые услуги подписаны ценой, чтобы их можно было отличить", () => {
+  const context = createContext({
+    serverServices: [
+      { backendId: 8, name: "Медицинская комиссия", price: 4000, isActive: true },
+      { backendId: 29, name: "Медицинская комиссия", price: 3500, isActive: true },
+      { backendId: 7, name: "071У", price: 4000, isActive: true },
+    ],
+  });
+  const html = context.renderDashboardServiceFilterOptions();
+  const labels = [...html.matchAll(/<option value="(\d*)"[^>]*>([^<]*)<\/option>/g)].map((match) => [match[1], match[2]]);
+  assert.deepEqual(labels, [
+    ["", "Все услуги"],
+    ["7", "071У"],
+    ["29", "Медицинская комиссия — 3\u00a0500 ₽"],
+    ["8", "Медицинская комиссия — 4\u00a0000 ₽"],
+  ]);
+});
+
 test("выбор сохраняется, даже если каталог услуг ещё не загрузился", () => {
   const context = createContext({ clientServiceFilter: "7" });
   assert.match(context.renderDashboardServiceFilterOptions(), /<option value="7" selected>/);

@@ -6575,19 +6575,36 @@ function getDashboardServiceFilterId() {
 // Список услуг для фильтра журнала: все услуги каталога по алфавиту, включая
 // отключённые — у старых обращений они остаются. Выбранная услуга, которой ещё
 // нет в загруженном каталоге, держится в списке, чтобы выбор не пропадал.
+// Одноимённые услуги (водительская «Медицинская комиссия» за 3500 и 4000 ₽)
+// подписаны ценой, иначе в списке не отличить одну от другой.
 function renderDashboardServiceFilterOptions() {
   const selectedId = getDashboardServiceFilterId();
   const seen = new Set();
   const services = (Array.isArray(data.serverServices) ? data.serverServices : [])
-    .map((service) => ({ id: getServiceToken(service), name: String(service?.name || "").trim(), isActive: service?.isActive !== false }))
+    .map((service) => ({
+      id: getServiceToken(service),
+      name: String(service?.name || "").trim(),
+      price: Number(service?.price),
+      isActive: service?.isActive !== false,
+    }))
     .filter((service) => /^\d+$/.test(service.id) && service.name && !seen.has(service.id) && seen.add(service.id))
-    .sort((left, right) => left.name.localeCompare(right.name, "ru"));
+    .sort((left, right) => left.name.localeCompare(right.name, "ru")
+      || (Number.isFinite(left.price) ? left.price : 0) - (Number.isFinite(right.price) ? right.price : 0));
+  const nameCounts = new Map();
+  services.forEach((service) => {
+    const key = service.name.toLocaleLowerCase("ru");
+    nameCounts.set(key, (nameCounts.get(key) || 0) + 1);
+  });
   const options = [`<option value="">Все услуги</option>`];
   if (selectedId && !seen.has(selectedId)) {
     options.push(`<option value="${escapeHtml(selectedId)}" selected>Услуга №${escapeHtml(selectedId)}</option>`);
   }
   services.forEach((service) => {
-    const label = service.isActive ? service.name : `${service.name} (отключена)`;
+    const isDuplicateName = nameCounts.get(service.name.toLocaleLowerCase("ru")) > 1;
+    const name = isDuplicateName && Number.isFinite(service.price)
+      ? `${service.name} — ${service.price.toLocaleString("ru-RU")} ₽`
+      : service.name;
+    const label = service.isActive ? name : `${name} (отключена)`;
     options.push(
       `<option value="${escapeHtml(service.id)}"${service.id === selectedId ? " selected" : ""}>${escapeHtml(label)}</option>`,
     );
