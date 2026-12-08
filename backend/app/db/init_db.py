@@ -10,6 +10,7 @@ from app.models.blank_form import (
 )
 from app.models import *  # noqa: F401,F403
 from app.services.seed import seed_reference_data
+from app.services.document_generator import convert_center_contract_copies_to_attributes
 from app.models.center import Center
 from app.services.template_catalog import (
     retire_outdated_template_overrides,
@@ -507,3 +508,5 @@ def init_db() -> None:
     # метки: разложенная копия проходит ту же проверку, что и загруженная.
     seed_center_template_defaults([(center_id, code) for center_id, code in centers])
     retire_outdated_template_overrides()
+    # Свои копии договора центров со словами пола текстом получают атрибуты шаблона.
+    convert_center_contract_copies_to_attributes()

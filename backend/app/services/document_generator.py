@@ -427,6 +427,105 @@ def _fill_contract_client_sex_forms(xml_text: str, context: dict[str, str]) -> s
     return xml_text
 
 
+# Свои копии договора, которые центр загрузил до появления атрибутов, держат
+# слова пола текстом («гражданка», «уведомлен(а)»). При старте переписываем
+# их на атрибуты, чтобы заказчик видел в шаблоне то же, что в общем договоре.
+# (основа слова -> атрибут для строчной буквы, атрибут для заглавной или None)
+CONTRACT_SEX_WORD_ATTRIBUTES = {
+    "граждан": ("[CitizenCalc]", None),
+    "уведомлен": ("[NotifiedCalc]", None),
+    "ознакомлен": ("[AcquaintedCalc]", None),
+    "зарегистрирован": ("[RegisteredCalc]", "[RegisteredCalcCap]"),
+}
+CONTRACT_CLIENT_NAMED_WORD_PATTERN = re.compile(
+    r"(?<![А-Яа-яЁё])"
+    + _tag_tolerant_pattern("именуем")
+    + r"(?![А-Яа-яЁё(])(?="
+    + _XML_TAGS_PATTERN
+    + r"\s"
+    + _XML_TAGS_PATTERN
+    + _tag_tolerant_pattern("в")
+    + r")"
+)
+CONTRACT_BACKUP_SUFFIX = ".before-attributes-"
+
+
+def _replace_word_with_attribute(matched_xml: str, attribute: str) -> str:
+    """Оставляет все теги, а буквы слова заменяет атрибутом на месте первой буквы."""
+
+    parts: list[str] = []
+    placed = False
+    for piece in _XML_TAG_OR_CHAR.findall(matched_xml):
+        if piece.startswith("<") and len(piece) > 1:
+            parts.append(piece)
+        elif not placed:
+            parts.append(attribute)
+            placed = True
+    return "".join(parts)
+
+
+def contract_sex_words_to_attributes(xml_text: str) -> str:
+    """Слова пола клиента в договоре («гражданка», «уведомлен(а)», «именуем») -> атрибуты."""
+
+    xml_text = CONTRACT_CLIENT_NAMED_WORD_PATTERN.sub(
+        lambda match: _replace_word_with_attribute(match.group(0), "[ClientNamedForm]"), xml_text
+    )
+    for stem, template_endings, _endings in CONTRACT_SEX_AGREEMENT_WORDS:
+        lower_attribute, upper_attribute = CONTRACT_SEX_WORD_ATTRIBUTES[stem]
+
+        def to_attribute(match: re.Match[str], lower=lower_attribute, upper=upper_attribute) -> str:
+            first_letter = re.sub(r"<[^>]+>", "", match.group(0))[:1]
+            attribute = upper if first_letter.isupper() else lower
+            if attribute is None:
+                return match.group(0)
+            return _replace_word_with_attribute(match.group(0), attribute)
+
+        xml_text = _contract_sex_word_pattern(stem, template_endings).sub(to_attribute, xml_text)
+    return xml_text
+
+
+def convert_center_contract_copies_to_attributes() -> list[str]:
+    """Переписать слова пола в своих копиях договора центров на атрибуты.
+
+    Файл меняется только если в нём нашлись такие слова; прежний файл остаётся
+    рядом с суффиксом ``.before-attributes-<время>`` (программа его не читает).
+    Возвращает записи «center-<id>/файл» изменённых копий.
+    """
+    from app.services.template_catalog import get_template_overrides_root
+
+    root = get_template_overrides_root()
+    if not root.is_dir():
+        return []
+    converted: list[str] = []
+    for center_dir in sorted(root.iterdir()):
+        if not center_dir.is_dir() or not re.fullmatch(r"center-\d+", center_dir.name):
+            continue
+        for path in sorted(center_dir.iterdir()):
+            if not path.is_file() or path.suffix.lower() != ".docx" or "договор" not in path.name.casefold():
+                continue
+            try:
+                with zipfile.ZipFile(path) as source:
+                    xml_text = source.read("word/document.xml").decode("utf-8")
+                    converted_xml = contract_sex_words_to_attributes(xml_text)
+                    if converted_xml == xml_text:
+                        continue
+                    ET.fromstring(converted_xml)
+                    partial = path.with_name(f"{path.name}.converting")
+                    with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as target:
+                        for item in source.infolist():
+                            data = source.read(item.filename)
+                            if item.filename == "word/document.xml":
+                                data = converted_xml.encode("utf-8")
+                            target.writestr(item, data)
+                stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+                shutil.copy2(path, path.with_name(f"{path.name}{CONTRACT_BACKUP_SUFFIX}{stamp}"))
+                partial.replace(path)
+                converted.append(f"{center_dir.name}/{path.name}")
+            except (OSError, KeyError, UnicodeDecodeError, zipfile.BadZipFile, ParseError):
+                continue
+    return converted
+
+
 def _prof_29n_static_doctor_replacements(context: dict[str, str]) -> list[str]:
     return [
         _first_non_empty(context.get("Prof29ChairmanDoctor"), context.get("Doctor")),
