@@ -196,6 +196,48 @@ class ContractServiceGroupTests(unittest.TestCase):
                 self.assertIn("Потребитель ознакомлен с перечнем услуг", text)
                 self.assertIn("с уведомлением о вручении", text)
 
+    def test_contract_templates_carry_sex_attributes_instead_of_fixed_words(self):
+        # Слова согласий стоят в шаблоне атрибутами, а не женским родом или «(а)».
+        templates = sorted(
+            path
+            for path in (REPOSITORY_ROOT / "assets" / "templates").rglob("*.docx")
+            if path.stem.lower() == "договор_шаблон_2"
+        )
+        self.assertEqual(len(templates), 3)
+        for path in templates:
+            with self.subTest(path=str(path.relative_to(REPOSITORY_ROOT))):
+                with zipfile.ZipFile(path) as archive:
+                    text = re.sub(r"<[^>]+>", "", archive.read("word/document.xml").decode("utf-8"))
+                for token in (
+                    "Я, [CitizenCalc] [ClientCalc]",
+                    "настоящим [NotifiedCalc], что",
+                    "Подтверждаю, что [NotifiedCalc] до",
+                    "Потребитель [AcquaintedCalc] с тем",
+                    "[RegisteredCalcCap] по адресу",
+                    "[ClientCalc], [ClientNamedForm] в дальнейшем «Потребитель»",
+                ):
+                    self.assertIn(token, text)
+                self.assertNotIn("гражданка", text)
+                self.assertNotIn("(а)", text)
+
+    def test_sex_attributes_work_in_any_document(self):
+        from app.services.document_context import build_document_context
+
+        expected = {
+            "M": ("гражданин", "уведомлен", "ознакомлен", "зарегистрирован", "Зарегистрирован"),
+            "Ж": ("гражданка", "уведомлена", "ознакомлена", "зарегистрирована", "Зарегистрирована"),
+            None: ("гражданин(ка)", "уведомлен(а)", "ознакомлен(а)", "зарегистрирован(а)", "Зарегистрирован(а)"),
+        }
+        for sex, words in expected.items():
+            with self.subTest(sex=sex):
+                self.client.sex = sex
+                context = build_document_context(self.client)
+                xml = "<w:t>[CitizenCalc] [NotifiedCalc] [AcquaintedCalc] [RegisteredCalc] [RegisteredCalcCap]</w:t>"
+                self.assertEqual(
+                    document_generator._replace_text_tokens(xml, context),
+                    f"<w:t>{' '.join(words)}</w:t>",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

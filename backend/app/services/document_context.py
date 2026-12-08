@@ -427,6 +427,14 @@ def build_document_context(
     sex_full_label = {"муж": "мужской", "жен": "женский"}.get(sex_label.lower(), sex_label)
     # Слово «именуем…» в договоре согласуется с полом клиента; без пола — обе формы.
     client_named_form = {"муж": "именуемый", "жен": "именуемая"}.get(sex_label.lower(), "именуем(ый/ая)")
+    # Слова согласий договора («Я, гражданка …, уведомлена») для атрибутов шаблона.
+    sex_key = {"муж": "муж", "жен": "жен"}.get(sex_label.lower(), "")
+    client_sex_words = {
+        "CitizenCalc": {"муж": "гражданин", "жен": "гражданка", "": "гражданин(ка)"}[sex_key],
+        "NotifiedCalc": {"муж": "уведомлен", "жен": "уведомлена", "": "уведомлен(а)"}[sex_key],
+        "AcquaintedCalc": {"муж": "ознакомлен", "жен": "ознакомлена", "": "ознакомлен(а)"}[sex_key],
+        "RegisteredCalc": {"муж": "зарегистрирован", "жен": "зарегистрирована", "": "зарегистрирован(а)"}[sex_key],
+    }
     normalized_sex = sex_label.casefold()
     if normalized_sex in {"f", "female", "жен", "женский"}:
         pool_admission = "Допущена"
@@ -540,6 +548,8 @@ def build_document_context(
         "GenderCalc": sex_label,
         "GenderFull": sex_full_label,
         "ClientNamedForm": client_named_form,
+        **client_sex_words,
+        "RegisteredCalcCap": client_sex_words["RegisteredCalc"].capitalize(),
         "PoolAdmission": pool_admission,
         "PoolHealthy": pool_healthy,
         "PoolValidUntil": pool_valid_until,
