@@ -227,7 +227,16 @@ class XmlExportsTests(unittest.TestCase):
 
 
 class XmlDayBuildTests(XmlExportsTests):
-    def build_day_fixture(self, db, *, issued_at, completed_chairman=True, patient_number=1, last_name="Иванов"):
+    def build_day_fixture(
+        self,
+        db,
+        *,
+        issued_at,
+        completed_chairman=True,
+        patient_number=1,
+        last_name="Иванов",
+        encounter_date=None,
+    ):
         center = Center(code=f"center-{patient_number}", name="Медцентр")
         client = Client(
             patient_number=patient_number,
@@ -242,7 +251,7 @@ class XmlDayBuildTests(XmlExportsTests):
         encounter = Encounter(
             center_id=center.id,
             client_id=client.id,
-            encounter_date=issued_at.date(),
+            encounter_date=encounter_date or issued_at.date(),
             payment_type="cash",
         )
         db.add(encounter)
@@ -444,6 +453,46 @@ class XmlDayBuildTests(XmlExportsTests):
         self.assertEqual(days["2026-09-21"].available_count, 1)
         self.assertEqual(days["2026-09-22"].available_count, 1)
         self.assertTrue((self.storage_dir / "xml" / "2026-09-21").is_dir())
+
+    def test_blank_printed_later_goes_to_encounter_day(self):
+        """Справку клиента за 3-е перепечатали 7-го: XML — в дне обращения, 3-м."""
+
+        with self.session() as db:
+            self.add_driver_xml_template(db)
+            self.build_day_fixture(
+                db,
+                issued_at=datetime(2026, 12, 7, 10, tzinfo=timezone.utc),
+                encounter_date=date(2026, 12, 3),
+                patient_number=1,
+            )
+            self.build_day_fixture(
+                db,
+                issued_at=datetime(2026, 12, 7, 11, tzinfo=timezone.utc),
+                patient_number=2,
+                last_name="Сидоров",
+            )
+            db.commit()
+
+            seventh = build_xml_day(db, "2026-12-07")
+            db.commit()
+            third = build_xml_day(db, "2026-12-03")
+            db.commit()
+            days = {item.date: item for item in list_xml_export_days(db)}
+            _, seventh_zip = build_xml_export_archive(db, "2026-12-07")
+            _, third_zip = build_xml_export_archive(db, "2026-12-03")
+
+        self.assertEqual(seventh.generated_count, 1)
+        self.assertEqual(third.generated_count, 1)
+        self.assertEqual(days["2026-12-07"].blank_count, 1)
+        self.assertEqual(days["2026-12-03"].blank_count, 1)
+        self.assertEqual(days["2026-12-07"].available_count, 1)
+        self.assertEqual(days["2026-12-03"].available_count, 1)
+
+        import io
+        import zipfile
+
+        self.assertEqual(zipfile.ZipFile(io.BytesIO(seventh_zip)).namelist(), ["0000002.xml"])
+        self.assertEqual(zipfile.ZipFile(io.BytesIO(third_zip)).namelist(), ["0000001.xml"])
 
 
 if __name__ == "__main__":

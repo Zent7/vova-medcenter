@@ -118,32 +118,41 @@ def _xml_documents_query():
 
 
 def _xml_document_days(db: Session) -> list[tuple[GeneratedDocument, date]]:
-    """XML лежит в дне выдачи бланка, а не в дне генерации.
+    """XML лежит в дне обращения клиента — как строка клиента на Главной.
 
-    Иначе пересборка дня на следующее утро переносила бы файлы в новый день, и
-    за вчера выгрузка осталась бы пустой.
+    Не в дне генерации: иначе пересборка дня на следующее утро переносила бы
+    файлы в новый день. И не в дне выдачи бланка: перепечатка справки клиента
+    за 3-е число 7-го попадала в выгрузку за 7-е, а за 3-е её не было.
     """
 
     rows = db.execute(
         _xml_documents_query()
+        .outerjoin(Encounter, GeneratedDocument.encounter_id == Encounter.id)
         .outerjoin(BlankForm, GeneratedDocument.blank_form_id == BlankForm.id)
-        .add_columns(BlankForm.issued_at)
+        .add_columns(Encounter.encounter_date, BlankForm.issued_at)
     ).all()
+    result: list[tuple[GeneratedDocument, date]] = []
+    for document, encounter_date, issued_at in rows:
+        if encounter_date is not None:
+            day = encounter_date
+        elif issued_at is not None:
+            day = _local_date(issued_at)
+        else:
+            day = _local_date(document.generated_at)
+        result.append((document, day))
+    return result
+
+
+def _issued_miac_blanks(db: Session) -> list[tuple[BlankForm, date]]:
+    """Выданные бланки ВУ, ЧОД и ГИМС живых клиентов с днём их обращения.
+
+    Это основа дневной выгрузки: день — дата обращения, а не выдачи бланка.
+    """
+
     return [
-        (
-            document,
-            _local_date(issued_at) if issued_at is not None else _local_date(document.generated_at),
-        )
-        for document, issued_at in rows
-    ]
-
-
-def _issued_miac_blanks(db: Session) -> list[BlankForm]:
-    """Выданные бланки ВУ, ЧОД и ГИМС живых клиентов — основа дневной выгрузки."""
-
-    return list(
-        db.execute(
-            select(BlankForm)
+        (blank, encounter_date)
+        for blank, encounter_date in db.execute(
+            select(BlankForm, Encounter.encounter_date)
             .join(Client, BlankForm.client_id == Client.id)
             .join(Encounter, BlankForm.encounter_id == Encounter.id)
             .where(
@@ -154,10 +163,8 @@ def _issued_miac_blanks(db: Session) -> list[BlankForm]:
                 Encounter.deleted_at.is_(None),
             )
             .order_by(BlankForm.issued_at, BlankForm.id)
-        )
-        .scalars()
-        .all()
-    )
+        ).all()
+    ]
 
 
 def list_xml_export_days(db: Session) -> list[XmlExportDay]:
@@ -178,8 +185,8 @@ def list_xml_export_days(db: Session) -> list[XmlExportDay]:
         else:
             counts["deleted"] += 1
 
-    for blank in _issued_miac_blanks(db):
-        day_counts(_local_date(blank.issued_at).isoformat())["blanks"] += 1
+    for _, encounter_day in _issued_miac_blanks(db):
+        day_counts(encounter_day.isoformat())["blanks"] += 1
 
     return [
         XmlExportDay(
@@ -307,7 +314,7 @@ def build_xml_day(db: Session, export_date: str) -> XmlBuildResult:
     """
 
     target_date = _parse_export_date(export_date)
-    blanks = [blank for blank in _issued_miac_blanks(db) if _local_date(blank.issued_at) == target_date]
+    blanks = [blank for blank, encounter_day in _issued_miac_blanks(db) if encounter_day == target_date]
     templates = miac_xml_templates_by_blank_type(db)
 
     replaced = 0
