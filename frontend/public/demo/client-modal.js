@@ -110,14 +110,35 @@ function saveClientAddressSuggestion(entry = {}) {
   window.localStorage?.setItem(CLIENT_ADDRESS_STORAGE_KEY, JSON.stringify([nextEntry, ...existing].slice(0, 60)));
 }
 
+// Невидимые различия из старой базы и Word: неразрывные пробел и дефис, тире
+// вместо дефиса, мягкий перенос, пробелы вокруг дефиса. Без этой чистки в
+// подсказках стоял десяток одинаковых на вид «Санкт-Петербургов».
+function cleanClientPlaceName(value = "") {
+  return String(value || "")
+    .replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, "")
+    .replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ")
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
+    .replace(/\s*-\s*/g, "-")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Латинские буквы, похожие на русские: «Caнкт» с латинской «a».
+const CLIENT_LATIN_LOOKALIKES = { a: "а", c: "с", e: "е", o: "о", p: "р", x: "х", y: "у", k: "к", m: "м", t: "т", h: "н", b: "в" };
+
+// Город без «г.» впереди и «г» в конце: «г. Санкт-Петербург», «Санкт-Петербург г.».
+function stripClientCityPrefix(value = "") {
+  return String(value || "")
+    .replace(/^(г\.|гор\.|город\s)\s*/i, "")
+    .replace(/\s+г\.?$/i, "")
+    .trim();
+}
+
 // «г. Санкт-Петербург» и «санкт-петербург», «Ёлочная» и «Елочная» — одно и то же.
 function normalizeClientPlaceName(value = "") {
-  return String(value || "")
-    .trim()
-    .toLocaleLowerCase("ru-RU")
-    .replace(/ё/g, "е")
-    .replace(/^(г\.|город\s)\s*/, "")
-    .replace(/\s+/g, " ");
+  let text = stripClientCityPrefix(cleanClientPlaceName(value).toLocaleLowerCase("ru-RU")).replace(/ё/g, "е");
+  if (/[а-я]/.test(text)) text = text.replace(/[acepoxykmthb]/g, (letter) => CLIENT_LATIN_LOOKALIKES[letter]);
+  return text;
 }
 
 function loadClientStreetDistricts() {
@@ -215,12 +236,12 @@ function rememberClientRecentFields(fields = {}) {
   window.localStorage?.setItem(CLIENT_RECENT_FIELDS_STORAGE_KEY, JSON.stringify(recent));
 }
 
-function uniqueClientTextOptions(values = []) {
+function uniqueClientTextOptions(values = [], toKey = (value) => value.toLowerCase()) {
   const byValue = new Map();
   values.forEach((value) => {
     const normalized = String(value || "").trim();
     if (!normalized) return;
-    const key = normalized.toLowerCase();
+    const key = toKey(normalized);
     if (!byValue.has(key)) byValue.set(key, normalized);
   });
   return [...byValue.values()].slice(0, 120);
@@ -479,18 +500,25 @@ function getClientAddressFieldOptions(name) {
   const saved = loadClientAddressSuggestions();
   const fromClients = getClientAddressSuggestionsFromClients();
   const fromPresets = CLIENT_ADDRESS_PRESETS;
-  return uniqueClientTextOptions([...recent, ...saved, ...fromClients, ...fromPresets].map((item) => item?.[name]));
+  return uniqueClientTextOptions(
+    [...recent, ...saved, ...fromClients, ...fromPresets].map((item) => cleanClientPlaceName(item?.[name])),
+    normalizeClientPlaceName,
+  );
 }
 
-function getClientAddressOptions() {
-  const saved = loadClientAddressSuggestions();
-  const byCity = new Map();
-  [...saved, ...getClientAddressSuggestionsFromClients(), ...CLIENT_ADDRESS_PRESETS].forEach((item) => {
-    const city = String(item.city || "").trim();
-    if (!city || byCity.has(city.toLowerCase())) return;
-    byCity.set(city.toLowerCase(), item);
-  });
-  return Array.from(byCity.values());
+// Один город — одна подсказка. Пишется так, как в списке готовых городов, а
+// город не из списка — без «г.» и невидимых знаков.
+function getClientAddressOptions() {
+  const saved = loadClientAddressSuggestions();
+  const presetCity = new Map(CLIENT_ADDRESS_PRESETS.map((item) => [normalizeClientPlaceName(item.city), item.city]));
+  const byCity = new Map();
+  [...saved, ...getClientAddressSuggestionsFromClients(), ...CLIENT_ADDRESS_PRESETS].forEach((item) => {
+    const key = normalizeClientPlaceName(item?.city);
+    if (!key || byCity.has(key)) return;
+    const city = presetCity.get(key) || stripClientCityPrefix(cleanClientPlaceName(item.city));
+    byCity.set(key, { ...item, city, subject: cleanClientPlaceName(item.subject) });
+  });
+  return Array.from(byCity.values());
 }
 
 // Улицы, которые уже вводили: город, улица (без типа), тип и район. Свежие
@@ -1670,7 +1698,7 @@ function openClientModal(clientId = null, options = {}) {
           </label>
           <label class="field">
             <span>Город</span>
-            <input name="city" value="${escapeHtml(initialAddress.city || "")}" list="clientCitySuggestions" />
+            <input name="city" value="${escapeHtml(initialAddress.city || "")}" list="clientCitySuggestions" autocomplete="off" />
           </label>
           <label class="field">
             <span>Тип улицы</span>
