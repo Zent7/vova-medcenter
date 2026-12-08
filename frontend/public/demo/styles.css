@@ -1662,8 +1662,14 @@ body[data-page="blanks"] .blanks-page__actions {
   height: 36px;
 }
 
+/* ФИО и пол, ниже дата рождения, гражданство и страна прибытия: поля по длине
+   того, что в них пишут, а не растянуты на всю ширину окна. */
 .client-create-grid--names {
-  grid-template-columns: 1.3fr 1fr 1fr;
+  grid-template-columns: minmax(0, 220px) minmax(0, 180px) minmax(0, 220px) minmax(0, 90px);
+}
+
+.client-create-grid--personal {
+  grid-template-columns: minmax(0, 130px) minmax(0, 220px) minmax(0, 220px);
 }
 
 .client-create-grid--top {

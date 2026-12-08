@@ -1593,9 +1593,17 @@ function openClientModal(clientId = null, options = {}) {
             <span>Отчество</span>
             <input name="middleName" value="${escapeHtml(middleName)}" autocapitalize="words" />
           </label>
+          <label class="field">
+            <span>Пол</span>
+            <select name="gender">
+              <option value="" ${defaultGender ? "" : "selected"}></option>
+              <option ${defaultGender === "муж" || defaultGender === "M" ? "selected" : ""}>муж</option>
+              <option ${defaultGender === "жен" || defaultGender === "F" ? "selected" : ""}>жен</option>
+            </select>
+          </label>
         </div>
 
-        <div class="client-create-grid client-create-grid--top">
+        <div class="client-create-grid client-create-grid--personal">
           <label class="field">
             <span>Дата рождения</span>
             <input name="birthDate" data-date-mask value="${escapeHtml(editingClient?.birthDate || "")}" />
@@ -1607,14 +1615,6 @@ function openClientModal(clientId = null, options = {}) {
           <label class="field">
             <span>Из какой страны прибыл</span>
             <input name="arrivalCountry" maxlength="255" value="${escapeHtml(editingClient?.rawApiClient?.arrival_country || editingClient?.arrivalCountry || "")}" />
-          </label>
-          <label class="field">
-            <span>Пол</span>
-            <select name="gender">
-              <option value="" ${defaultGender ? "" : "selected"}></option>
-              <option ${defaultGender === "муж" || defaultGender === "M" ? "selected" : ""}>муж</option>
-              <option ${defaultGender === "жен" || defaultGender === "F" ? "selected" : ""}>жен</option>
-            </select>
           </label>
         </div>
 
