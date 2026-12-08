@@ -289,11 +289,11 @@ SERVICE_RECALL_AFTER_DAYS = {
     44: 365,
 }
 
-# Прейскурант приехал из заказчикова файла «для программы», и seed остаётся его
-# источником правды: цену услуги он переписывает при каждом старте. У ФЛГ такой
-# цены нет — заказчик проставляет её сам на странице услуг, поэтому её ставим
-# только при заведении услуги, иначе перезапуск бэкенда обнулял бы введённую.
-SERVICE_PRICE_SET_ON_CREATE_ONLY = {45}
+# Цены из файла «для программы» — только начальные: seed ставит цену, когда
+# заводит услугу, а дальше цены ведёт заказчик на странице «Услуги». До декабря
+# 2026 seed переписывал цену при каждом старте, и после перезапуска бэкенда
+# «Медицинская комиссия» (legacy 29), поднятая заказчиком до 4000 ₽, снова
+# становилась 3500 ₽.
 
 DEPRECATED_SERVICE_LEGACY_IDS = {9, 12, 36, 39, 41}
 SERVICE_CATALOG = [item for item in SERVICE_CATALOG if item[0] not in DEPRECATED_SERVICE_LEGACY_IDS]
@@ -747,7 +747,7 @@ def _ensure_service_catalog(db: Session) -> None:
         service.legacy_source_id = legacy_id
         service.category_id = category_by_group_id[group_id]
         service.name = name
-        if is_new_service or legacy_id not in SERVICE_PRICE_SET_ON_CREATE_ONLY:
+        if is_new_service:
             service.price = Decimal(price)
         service.recall_after_days = SERVICE_RECALL_AFTER_DAYS.get(legacy_id)
         service.is_active = True

@@ -94,7 +94,8 @@ class GtoCertificateTests(unittest.TestCase):
         self.assertEqual(len(services), 1)
         self.assertEqual(services[0].id, self.old_id)
         self.assertEqual(services[0].name, "справка ГТО")
-        self.assertEqual(services[0].price, Decimal("1500.00"))
+        # Цену существующей услуги seed не трогает: её ведут на странице «Услуги».
+        self.assertEqual(services[0].price, Decimal("1000.00"))
         result = self.generate("Договор_шаблон_2.docx")
         self.assertEqual(result.generated_fields["Services"], "справка ГТО")
         text = document_text(result.output_file_path)
