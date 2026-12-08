@@ -8517,6 +8517,26 @@ table.wst-marks__table td:last-child,
   border-radius: 5px;
 }
 
+.prof-lab-slots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px 4px;
+  font-size: 12px;
+  color: #17304a;
+}
+
+.prof-lab-slots__label {
+  white-space: nowrap;
+}
+
+.prof-chairman-form .prof-lab-table .prof-lab-slots__input {
+  flex: 1 1 44px;
+  min-width: 44px;
+  max-width: 90px;
+  text-align: center;
+}
+
 .prof-indicators {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));

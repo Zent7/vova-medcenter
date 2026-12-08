@@ -1476,6 +1476,42 @@
     {"key": "labFgds", "title": "ФГДС", "hint": "Без патологии/"},
     {"key": "labOther", "title": "Прочие", "hint": ""}
   ];
+  // Заготовка с пропусками («АЛТ -        ед/л; АСТ -        ед/л») делится
+  // на подписи и окошки: значение вводится только в окошко после подписи,
+  // которая кончается на «-» или «:». Без таких подписей заготовки нет (null),
+  // строка остаётся обычным полем.
+  const PROF_LAB_GAP = "        ";
+  function parseProfLabSlots(hint) {
+    const parts = String(hint || "")
+      .split(/\s{2,}/)
+      .map((label) => label.trim())
+      .filter(Boolean)
+      .map((label) => ({ label, slot: /[-:]$/.test(label) }));
+    return parts.some((part) => part.slot) ? parts : null;
+  }
+  // Подписи и значения окошек снова в одну строку результата. Пустые окошки
+  // дают заготовку бланка как есть, её и печатает выписка.
+  function composeProfLabSlots(parts, values) {
+    let slotIndex = 0;
+    return parts.map((part, index) => {
+      const last = index === parts.length - 1;
+      const value = part.slot ? String(values[slotIndex++] ?? "").trim() : "";
+      if (value) return `${part.label} ${value}${last ? "" : " "}`;
+      return last ? part.label : `${part.label}${PROF_LAB_GAP}`;
+    }).join("");
+  }
+  // Значения окошек из сохранённой строки; null, если строка не по заготовке
+  // (её вписали руками раньше) — тогда она остаётся обычным полем.
+  function splitProfLabSlots(parts, text) {
+    const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = parts.map((part) => escape(part.label) + (part.slot ? "\\s*(.*?)" : "")).join("\\s*");
+    const match = String(text ?? "").match(new RegExp(`^\\s*${pattern}\\s*$`));
+    return match ? match.slice(1).map((value) => value.trim()) : null;
+  }
+  window.parseProfLabSlots = parseProfLabSlots;
+  window.composeProfLabSlots = composeProfLabSlots;
+  window.splitProfLabSlots = splitProfLabSlots;
+
   // Строки ЭКГ и ФЛГ без своего результата печатают поля карточки выше.
   const PROF_LAB_FALLBACK_HINTS = {
     labEkg: "из «Заключение ЭКГ»",
@@ -1523,6 +1559,29 @@
     const chairmanTitle = chairmanInfo.label || template.name;
     const templateLabel = chairmanInfo.templateName || "шаблон будет выбран по услуге";
 
+    // Результат с заготовкой — подписи и окошки (в скрытом поле вся строка),
+    // остальные — обычное поле.
+    const renderProfLabResult = (resultKey, title, hint, current, fallbackHint) => {
+      const parts = parseProfLabSlots(hint);
+      const values = parts && splitProfLabSlots(parts, current);
+      if (!values) {
+        return `<input class="doctor-classic-input" type="text" name="${resultKey}" value="${escapeHtml(current)}" ${fallbackHint ? `placeholder="${escapeHtml(fallbackHint)}"` : ""} aria-label="${escapeHtml(title)}: результат" />`;
+      }
+      let slotIndex = 0;
+      const pieces = parts.map(({ label, slot }) => {
+        const text = `<span class="prof-lab-slots__label">${escapeHtml(label)}</span>`;
+        if (!slot) return text;
+        const slotValue = values[slotIndex++];
+        return `${text}<input class="doctor-classic-input prof-lab-slots__input" type="text" data-prof-lab-slot value="${escapeHtml(slotValue)}" aria-label="${escapeHtml(title)}: ${escapeHtml(label.replace(/[\s:-]+$/, ""))}" />`;
+      }).join("");
+      return `
+        <div class="prof-lab-slots" data-prof-lab-slots data-prof-lab-hint="${escapeHtml(hint)}">
+          <input type="hidden" name="${resultKey}" value="${escapeHtml(composeProfLabSlots(parts, values))}" />
+          ${pieces}
+        </div>
+      `;
+    };
+
     const labRows = PROF_LAB_ROWS.map(({ key, title, hint }, index) => {
       const resultKey = `${key}Result`;
       const fallbackHint = PROF_LAB_FALLBACK_HINTS[key];
@@ -1531,7 +1590,7 @@
           <td class="prof-lab-table__number">${index + 1}</td>
           <td class="prof-lab-table__title" title="${escapeHtml(title)}">${escapeHtml(title)}</td>
           <td><input class="doctor-classic-input" type="text" name="${key}Date" data-date-mask value="${escapeHtml(value(`${key}Date`))}" aria-label="${escapeHtml(title)}: дата" /></td>
-          <td><input class="doctor-classic-input" type="text" name="${resultKey}" value="${escapeHtml(fields[resultKey] ?? hint)}" ${fallbackHint ? `placeholder="${escapeHtml(fallbackHint)}"` : ""} aria-label="${escapeHtml(title)}: результат" /></td>
+          <td>${renderProfLabResult(resultKey, title, hint, fields[resultKey] ?? hint, fallbackHint)}</td>
         </tr>
       `;
     }).join("");
@@ -2607,6 +2666,22 @@
         });
         syncContactWho();
       }
+
+      // Окошки результата исследования собирают строку в скрытое поле до того,
+      // как черновик карточки её прочитает.
+      form.querySelectorAll("[data-prof-lab-slots]").forEach((group) => {
+        const parts = parseProfLabSlots(group.dataset.profLabHint);
+        const hidden = group.querySelector('input[type="hidden"]');
+        const slots = Array.from(group.querySelectorAll("[data-prof-lab-slot]"));
+        if (!parts || !hidden) return;
+        const sync = () => {
+          hidden.value = composeProfLabSlots(parts, slots.map((slot) => slot.value));
+        };
+        slots.forEach((slot) => {
+          slot.addEventListener("input", sync);
+          slot.addEventListener("change", sync);
+        });
+      });
 
       const medicalRequirementsInput = form.querySelector("[data-medical-requirements-input]");
       if (medicalRequirementsInput) {
