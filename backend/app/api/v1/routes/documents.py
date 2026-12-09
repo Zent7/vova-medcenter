@@ -35,6 +35,7 @@ from app.services.new_xls_templates import (
     validate_editable_xls_template,
     validate_legacy_editable_xls_template,
 )
+from app.services.pdf_conversion import PdfConversionError, convert_docx_to_pdf_bytes
 from app.services.print_queue import PrintQueueError, begin_job_printing
 from app.services.template_catalog import (
     SUPPORTED_TEMPLATE_EXTENSIONS,
@@ -573,6 +574,33 @@ def download_print_ticket_file_named(
 )
 def download_print_ticket_file(token: str, request: Request, db: Session = Depends(get_db)) -> Response:
     return _serve_print_ticket(token, request, db)
+
+
+@router.get("/generated/{file_name}/pdf")
+def download_generated_file_as_pdf(
+    file_name: str,
+    _: User = Depends(get_current_user),
+) -> Response:
+    """PDF документа Word для печати из браузера: договор там, где Word не открывается по ссылке."""
+    file_path = _resolve_generated_file(file_name)
+    if file_path is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Файл не найден")
+    if file_path.suffix.lower() != ".docx":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="В PDF переводятся только документы Word")
+    try:
+        content = convert_docx_to_pdf_bytes(file_path)
+    except PdfConversionError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    pdf_name = f"{file_path.stem}.pdf"
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f"inline; filename*=UTF-8''{quote(pdf_name)}",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.get("/generated/{file_name}")

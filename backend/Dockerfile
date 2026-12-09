@@ -9,8 +9,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     BUILD_REVISION="${BUILD_REVISION}"
 
+# LibreOffice Writer собирает PDF договора для печати из браузера (app/services/pdf_conversion.py).
+# Liberation — шрифты с размерами Times New Roman и Arial, иначе договор переносится по-другому.
 RUN apt-get update \
-    && apt-get install --no-install-recommends -y unixodbc \
+    && apt-get install --no-install-recommends -y \
+        unixodbc \
+        libreoffice-writer-nogui \
+        fonts-liberation \
+        fonts-dejavu-core \
+        fonts-crosextra-carlito \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

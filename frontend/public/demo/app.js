@@ -4197,6 +4197,13 @@ function isContractDocument(documentItem) {
 async function openGeneratedDocumentInBrowser(documentItem) {
   const inlineUrl = buildGeneratedDocumentUrl(documentItem?.fileName, { inline: true });
   if (!inlineUrl) return false;
+  if (shouldPrintDocumentAsPdf(documentItem)) {
+    try {
+      return await openGeneratedDocumentPdfForPrint(documentItem);
+    } catch (error) {
+      console.warn("Не удалось открыть PDF договора", error);
+    }
+  }
 
   return openAuthorizedFileUrl(inlineUrl);
 }
@@ -4258,8 +4265,92 @@ async function openGeneratedDocumentManually(documentItem, options = {}) {
   return openGeneratedDocumentInBrowser(documentItem);
 }
 
+function buildGeneratedDocumentPdfUrl(fileName) {
+  if (!fileName) return "";
+  return `${API_BASE_URL}/documents/generated/${encodeURIComponent(fileName)}/pdf`;
+}
+
+// Договор печатаем из браузера через PDF. На части ПК Word не открывается по ссылке
+// ms-word: — договор падал в «Загрузки», и его искали и открывали вручную. PDF собирает
+// сервер, браузер показывает его и сразу открывает окно печати, как у графика работы.
+function shouldPrintDocumentAsPdf(documentItem) {
+  const fileName = documentItem?.fileName || documentItem?.file_name || "";
+  return isWordDocumentFile(fileName) && isContractDocument(documentItem);
+}
+
+// Сколько живет ссылка на PDF в окне печати: хватает, чтобы напечатать еще раз кнопкой «Печать».
+const PDF_PRINT_WINDOW_URL_TTL_MS = 30 * 60 * 1000;
+
+function renderPdfPrintWindow(targetWindow, { title = "Документ", pdfUrl = "" } = {}) {
+  targetWindow.document.open();
+  targetWindow.document.write(`<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(title)}</title>
+  <style>
+    :root { color-scheme: light; font-family: Inter, "Segoe UI", Arial, sans-serif; }
+    html, body { height: 100%; margin: 0; }
+    body { display: flex; flex-direction: column; background: #525659; }
+    header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: #fff; color: #17202a; }
+    header strong { flex: 1; font-size: 15px; }
+    header button { min-height: 36px; padding: 0 16px; border: 1px solid #147d64; border-radius: 10px; background: #147d64; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+    iframe { flex: 1; width: 100%; border: 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>${escapeHtml(title)}</strong>
+    <button type="button" id="pdf-print-button">Печать</button>
+  </header>
+  <iframe id="pdf-print-frame" title="${escapeHtml(title)}" src="${escapeHtml(pdfUrl)}"></iframe>
+</body>
+</html>`);
+  targetWindow.document.close();
+}
+
+// Открывает PDF документа в окне и вызывает печать. Окно и ссылка на PDF — из этой же вкладки,
+// поэтому печать встроенного PDF разрешена. Ошибку отдает наверх: тогда документ откроется, как раньше.
+async function openGeneratedDocumentPdfForPrint(documentItem, targetWindow = null) {
+  const fileName = documentItem?.fileName || documentItem?.file_name || "";
+  const objectUrl = await fetchAuthorizedFileObjectUrl(buildGeneratedDocumentPdfUrl(fileName));
+  const printWindow = targetWindow && !targetWindow.closed ? targetWindow : window.open("about:blank", "_blank");
+  if (!printWindow) {
+    URL.revokeObjectURL(objectUrl);
+    throw new Error("Браузер заблокировал окно печати");
+  }
+  renderPdfPrintWindow(printWindow, { title: documentItem?.title || "Договор", pdfUrl: objectUrl });
+  const frame = printWindow.document.getElementById("pdf-print-frame");
+  const requestPrint = () => {
+    try {
+      frame.contentWindow.focus();
+      frame.contentWindow.print();
+    } catch (error) {
+      console.warn("Не удалось открыть печать PDF во встроенном окне", error);
+      try {
+        printWindow.print();
+      } catch (printError) {
+        console.warn("Не удалось открыть печать PDF", printError);
+      }
+    }
+  };
+  frame.addEventListener("load", () => window.setTimeout(requestPrint, 300), { once: true });
+  printWindow.document.getElementById("pdf-print-button")?.addEventListener("click", requestPrint);
+  printWindow.focus?.();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), PDF_PRINT_WINDOW_URL_TTL_MS);
+  return true;
+}
+
 async function openGeneratedDocumentDirectly(documentItem, options = {}) {
   const targetWindow = options.targetWindow || null;
+  if (shouldPrintDocumentAsPdf(documentItem)) {
+    try {
+      return await openGeneratedDocumentPdfForPrint(documentItem, targetWindow);
+    } catch (error) {
+      console.warn("Не удалось открыть PDF договора, открываем документ в Word", error);
+    }
+  }
   try {
     const ticket = await requestGeneratedDocumentPrintTicket(documentItem);
     return openDocumentFileUrl(ticket.file_url, documentItem, targetWindow);
