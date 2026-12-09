@@ -16,7 +16,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Thread
 
 logger = logging.getLogger(__name__)
 
@@ -85,5 +85,38 @@ def convert_docx_to_pdf_bytes(docx_path: Path) -> bytes:
                 completed.returncode,
                 (completed.stderr or b"").decode("utf-8", "replace")[-500:],
             )
-            raise PdfConversionError("Не удалось собрать PDF из документа")
+            details = ((completed.stderr or b"") + (completed.stdout or b"")).decode("utf-8", "replace").strip()
+            raise PdfConversionError(
+                f"Не удалось собрать PDF из документа (LibreOffice: код {completed.returncode}"
+                + (f", {details[-300:]}" if details else "")
+                + ")"
+            )
         return pdf_path.read_bytes()
+
+
+# Итог проверки при запуске: «ok», «not_checked» или текст ошибки. Показывается в /api/v1/health,
+# чтобы без входа в программу было видно, собирает ли сервер PDF договора.
+pdf_self_check_status = "not_checked"
+
+_SELF_CHECK_TEMPLATE = Path(__file__).resolve().parents[3] / "assets" / "templates" / "Centers" / "center-b" / "Договор_шаблон_2.docx"
+
+
+def run_pdf_self_check(template: Path = _SELF_CHECK_TEMPLATE) -> str:
+    """Собирает PDF из шаблона договора без данных клиента и запоминает итог."""
+    global pdf_self_check_status
+    try:
+        content = convert_docx_to_pdf_bytes(template)
+        pdf_self_check_status = "ok" if content.startswith(b"%PDF") else "error: ответ LibreOffice — не PDF"
+    except PdfConversionError as exc:
+        pdf_self_check_status = f"error: {exc}"
+    except Exception as exc:  # noqa: BLE001 — проверка не должна ронять запуск сервера
+        logger.exception("Проверка сборки PDF упала")
+        pdf_self_check_status = f"error: {exc.__class__.__name__}: {exc}"
+    if pdf_self_check_status != "ok":
+        logger.warning("Сервер не собирает PDF договора: %s", pdf_self_check_status)
+    return pdf_self_check_status
+
+
+def start_pdf_self_check() -> None:
+    """Проверка в фоне: первый запуск LibreOffice занимает секунды, запуск сервера не ждет."""
+    Thread(target=run_pdf_self_check, name="pdf-self-check", daemon=True).start()

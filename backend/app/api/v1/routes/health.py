@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from app.core.config import settings
 from app.db.session import engine
+from app.services import pdf_conversion
 
 router = APIRouter()
 
@@ -19,4 +20,5 @@ def healthcheck() -> dict[str, str | bool]:
         "database_dialect": engine.dialect.name,
         "database_url": engine.url.render_as_string(hide_password=True),
         "build_revision": settings.build_revision,
+        "pdf_conversion": pdf_conversion.pdf_self_check_status,
     }

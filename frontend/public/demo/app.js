@@ -4202,6 +4202,7 @@ async function openGeneratedDocumentInBrowser(documentItem) {
       return await openGeneratedDocumentPdfForPrint(documentItem);
     } catch (error) {
       console.warn("Не удалось открыть PDF договора", error);
+      showToast(`PDF договора не открылся: ${humanizeApiError(error, "ошибка сервера")}.`, 10000);
     }
   }
 
@@ -4349,6 +4350,7 @@ async function openGeneratedDocumentDirectly(documentItem, options = {}) {
       return await openGeneratedDocumentPdfForPrint(documentItem, targetWindow);
     } catch (error) {
       console.warn("Не удалось открыть PDF договора, открываем документ в Word", error);
+      showToast(`PDF договора не открылся: ${humanizeApiError(error, "ошибка сервера")}. Открываем договор в Word.`, 10000);
     }
   }
   try {

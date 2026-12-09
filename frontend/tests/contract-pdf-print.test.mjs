@@ -78,6 +78,7 @@ function makePrintWindow() {
 function load({ fetchObjectUrl, openViaTicket }) {
   const timers = [];
   const revoked = [];
+  const toasts = [];
   const fakeWindow = {
     setTimeout(callback, delay) {
       timers.push({ callback, delay });
@@ -93,6 +94,8 @@ function load({ fetchObjectUrl, openViaTicket }) {
     "fetchAuthorizedFileObjectUrl",
     "requestGeneratedDocumentPrintTicket",
     "openDocumentFileUrl",
+    "showToast",
+    "humanizeApiError",
     `const API_BASE_URL = "https://site/api/v1";
 const PDF_PRINT_WINDOW_URL_TTL_MS = 1800000;
 ${DECLARATIONS.map(extractDeclaration).join("\n\n")}
@@ -103,8 +106,10 @@ return { shouldPrintDocumentAsPdf, openGeneratedDocumentDirectly, buildGenerated
     fetchObjectUrl,
     async () => ({ file_url: "https://site/print-ticket/t/contract.docx" }),
     openViaTicket,
+    (message) => toasts.push(message),
+    (error, fallback) => error?.message || fallback,
   );
-  return { api, timers, revoked };
+  return { api, timers, revoked, toasts };
 }
 
 const contract = { title: "Договор на оказание платных медицинских услуг", fileName: "Договор_шаблон_2_7.docx" };
@@ -152,9 +157,9 @@ test("PDF договора открывается в окне документа
 
 test("если PDF не собрался, договор открывается в Word, как раньше", async () => {
   let wordOpened = false;
-  const { api } = load({
+  const { api, toasts } = load({
     fetchObjectUrl: async () => {
-      throw new Error("503");
+      throw new Error("На сервере не установлен LibreOffice");
     },
     openViaTicket: () => {
       wordOpened = true;
@@ -165,8 +170,9 @@ test("если PDF не собрался, договор открывается 
   printWindow.document.owner = printWindow;
   assert.equal(await api.openGeneratedDocumentDirectly(contract, { targetWindow: printWindow }), true);
   assert.equal(wordOpened, true);
+  assert.match(toasts[0], /PDF договора не открылся: На сервере не установлен LibreOffice/, "сотрудник видит причину");
 });
 
 test("кэш app.js поднят под печать договора в PDF", () => {
-  assert.match(indexSource, /app\.js\?v=20261209-contract-pdf-print-v1/);
+  assert.match(indexSource, /app\.js\?v=20261209-contract-pdf-print-v2/);
 });

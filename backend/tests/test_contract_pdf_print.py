@@ -73,5 +73,28 @@ class PdfConversionTests(unittest.TestCase):
         self.assertGreater(len(content), 10_000)
 
 
+class PdfSelfCheckTests(unittest.TestCase):
+    def tearDown(self):
+        pdf_conversion.pdf_self_check_status = "not_checked"
+
+    def test_self_check_reports_reason_for_health(self):
+        with mock.patch.object(pdf_conversion, "_soffice_binary", return_value=None):
+            status = pdf_conversion.run_pdf_self_check()
+        self.assertTrue(status.startswith("error: На сервере не установлен LibreOffice"))
+        self.assertEqual(pdf_conversion.pdf_self_check_status, status)
+
+    def test_self_check_template_is_the_bundled_contract(self):
+        self.assertTrue(pdf_conversion._SELF_CHECK_TEMPLATE.is_file())
+
+    def test_health_shows_pdf_status(self):
+        from app.api.v1.routes import health
+
+        pdf_conversion.pdf_self_check_status = "ok"
+        with mock.patch.object(health, "engine") as engine:
+            engine.dialect.name = "postgresql"
+            engine.url.render_as_string.return_value = "postgresql://***"
+            self.assertEqual(health.healthcheck()["pdf_conversion"], "ok")
+
+
 if __name__ == "__main__":
     unittest.main()
