@@ -4311,15 +4311,55 @@ function renderPdfPrintWindow(targetWindow, { title = "Документ", pdfUrl
   targetWindow.document.close();
 }
 
+// PDF поверх программы: рамка на всю страницу с кнопками «Печать» и «Закрыть», печать сразу.
+function openPdfPrintOverlay(title, objectUrl) {
+  document.getElementById("pdfPrintOverlay")?.querySelector("[data-pdf-overlay-close]")?.click();
+  const overlay = document.createElement("div");
+  overlay.id = "pdfPrintOverlay";
+  overlay.setAttribute("style", "position:fixed;inset:0;z-index:10000;display:flex;flex-direction:column;background:#525659;");
+  overlay.innerHTML = `
+    <div style="display:flex;align-items:center;gap:12px;padding:8px 16px;background:#fff;color:#17202a;font-family:Inter,'Segoe UI',Arial,sans-serif;">
+      <strong style="flex:1;font-size:15px;">${escapeHtml(title)}</strong>
+      <button type="button" class="primary-button" data-pdf-overlay-print>Печать</button>
+      <button type="button" class="ghost-button" data-pdf-overlay-close>Закрыть</button>
+    </div>
+    <iframe title="${escapeHtml(title)}" src="${escapeHtml(objectUrl)}" style="flex:1;width:100%;border:0;"></iframe>
+  `;
+  document.body.appendChild(overlay);
+  const frame = overlay.querySelector("iframe");
+  const requestPrint = () => {
+    try {
+      frame.contentWindow.focus();
+      frame.contentWindow.print();
+    } catch (error) {
+      console.warn("Не удалось открыть печать PDF", error);
+    }
+  };
+  const close = () => {
+    overlay.remove();
+    document.removeEventListener("keydown", onKeydown);
+    URL.revokeObjectURL(objectUrl);
+  };
+  const onKeydown = (event) => {
+    if (event.key === "Escape") close();
+  };
+  frame.addEventListener("load", () => window.setTimeout(requestPrint, 300), { once: true });
+  overlay.querySelector("[data-pdf-overlay-print]").addEventListener("click", requestPrint);
+  overlay.querySelector("[data-pdf-overlay-close]").addEventListener("click", close);
+  document.addEventListener("keydown", onKeydown);
+  return true;
+}
+
 // Открывает PDF документа в окне и вызывает печать. Окно и ссылка на PDF — из этой же вкладки,
 // поэтому печать встроенного PDF разрешена. Ошибку отдает наверх: тогда документ откроется, как раньше.
 async function openGeneratedDocumentPdfForPrint(documentItem, targetWindow = null) {
   const fileName = documentItem?.fileName || documentItem?.file_name || "";
   const objectUrl = await fetchAuthorizedFileObjectUrl(buildGeneratedDocumentPdfUrl(fileName));
-  const printWindow = targetWindow && !targetWindow.closed ? targetWindow : window.open("about:blank", "_blank");
+  const printWindow = targetWindow && !targetWindow.closed ? targetWindow : null;
   if (!printWindow) {
-    URL.revokeObjectURL(objectUrl);
-    throw new Error("Браузер заблокировал окно печати");
+    // Окна документа нет («ОК + договор»: договор собирается после сохранения, и новое окно
+    // браузер к этому времени уже блокирует). Показываем PDF поверх программы и печатаем оттуда.
+    return openPdfPrintOverlay(documentItem?.title || "Договор", objectUrl);
   }
   renderPdfPrintWindow(printWindow, { title: documentItem?.title || "Договор", pdfUrl: objectUrl });
   const frame = printWindow.document.getElementById("pdf-print-frame");
@@ -13204,7 +13244,8 @@ async function openDemoDocument(typeOrId, options = {}) {
     return;
   }
 
-  if (documentItem.downloadUrl && (forceGenerate || autoOpenFile)) {
+  // Договор не скачиваем: он открывается PDF-ом и сразу уходит в печать (ниже).
+  if (documentItem.downloadUrl && (forceGenerate || autoOpenFile) && !shouldPrintDocumentAsPdf(documentItem)) {
     try {
       await downloadGeneratedDocument(documentItem);
       showToast(`Документ скачивается: ${documentItem.title}`);

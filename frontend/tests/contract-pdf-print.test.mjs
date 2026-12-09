@@ -174,5 +174,62 @@ test("если PDF не собрался, договор открывается 
 });
 
 test("кэш app.js поднят под печать договора в PDF", () => {
-  assert.match(indexSource, /app\.js\?v=20261209-contract-pdf-print-v2/);
+  assert.match(indexSource, /app\.js\?v=20261209-contract-pdf-print-v3/);
+});
+
+// «ОК + договор» (autoOpenFile) и кнопка «Договор» на странице документов (forceGenerate)
+// раньше скачивали .docx мимо PDF.
+function loadOpenDemoDocument(documentItem) {
+  const calls = [];
+  const openDemoDocument = new Function(
+    "data",
+    "createDemoDocument",
+    "showToast",
+    "humanizeApiError",
+    "downloadGeneratedDocument",
+    "openGeneratedDocumentInBrowser",
+    "openActionModal",
+    "document",
+    `${["isWordDocumentFile", "isContractDocument", "shouldPrintDocumentAsPdf", "escapeHtml"].map(extractDeclaration).join("\n")}
+${extractDeclaration("openDemoDocument")}
+return openDemoDocument;`,
+  )(
+    { documents: [], generatedDocuments: [] },
+    async () => documentItem,
+    (message) => calls.push(`toast:${message}`),
+    (error, fallback) => fallback,
+    async () => calls.push("download"),
+    async () => {
+      calls.push("pdf");
+      return true;
+    },
+    () => calls.push("modal"),
+    { getElementById: () => null },
+  );
+  return { openDemoDocument, calls };
+}
+
+for (const option of ["autoOpenFile", "forceGenerate"]) {
+  test(`договор с ${option} открывается PDF-ом, а не скачивается`, async () => {
+    const { openDemoDocument, calls } = loadOpenDemoDocument({ ...contract, downloadUrl: "https://site/x" });
+    await openDemoDocument("contract", { [option]: true });
+    assert.ok(calls.includes("pdf"), calls.join());
+    assert.ok(!calls.includes("download"), calls.join());
+  });
+}
+
+test("справка с forceGenerate по-прежнему скачивается", async () => {
+  const { openDemoDocument, calls } = loadOpenDemoDocument({
+    title: "Медицинская справка",
+    fileName: "086у_1.docx",
+    downloadUrl: "https://site/x",
+  });
+  await openDemoDocument("medical", { forceGenerate: true });
+  assert.deepEqual(calls.filter((call) => !call.startsWith("toast:")), ["download"]);
+});
+
+test("без окна документа PDF показывается поверх программы, а не в новом окне", () => {
+  const source = extractDeclaration("openGeneratedDocumentPdfForPrint");
+  assert.match(source, /openPdfPrintOverlay\(/);
+  assert.doesNotMatch(source, /window\.open\(/);
 });
