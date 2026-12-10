@@ -4,9 +4,9 @@ import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-// Почта для уведомлений админа: кнопка «Почта» в строке админа в «Сотрудники», форма с полем почты и
-// сохранение через PUT /staff/{id}/email. Уведомления уходят на эти адреса, поэтому проверяем связку
-// в app.js по исходнику: модуль работает только внутри программы.
+// Почта админа: кнопка «Почта» в строке админа в «Сотрудники», форма с полем почты и сохранение через
+// PUT /staff/{id}/email. Уведомления идут в ntfy, не на почту, и интерфейс больше не обещает письма.
+// Проверяем связку в app.js по исходнику: модуль работает только внутри программы.
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 const appSource = readFileSync(resolve(testDir, "../public/demo/app.js"), "utf8").replace(/\r\n/g, "\n");
@@ -27,7 +27,8 @@ function functionBody(name) {
 
 test("строка админа: кнопка «Почта» и строка с адресом только у админов", () => {
   assert.match(appSource, /user\.role\?\.code === "admin" \? `<button class="ghost-button" type="button" data-edit-staff-email=/);
-  assert.match(appSource, /Почта для уведомлений: \$\{escapeHtml\(user\.email \|\| "не указана"\)\}/);
+  assert.match(appSource, /Почта: \$\{escapeHtml\(user\.email \|\| "не указана"\)\}/);
+  assert.doesNotMatch(appSource, /Почта для уведомлений|приходят уведомления/);
   assert.match(appSource, /Number\(data\.editingStaffEmailId\) === Number\(user\.id\)\s*\? renderStaffEmailEditForm\(user\)/);
 });
 

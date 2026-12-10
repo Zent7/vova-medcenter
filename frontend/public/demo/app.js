@@ -3630,7 +3630,7 @@ async function updateDemoStaffSchedule(userId, payload) {
   }
 }
 
-// Почта для уведомлений админа; пустая строка ее убирает. Ошибку возвращает, форма остается с вводом.
+// Почта админа (контакт); пустая строка ее убирает. Уведомления идут в ntfy, не на почту. Ошибку возвращает, форма остается с вводом.
 async function updateDemoStaffEmail(userId, email) {
   try {
     const updatedUser = await apiRequest(`/staff/${encodeURIComponent(userId)}/email`, {
@@ -3642,7 +3642,7 @@ async function updateDemoStaffEmail(userId, email) {
     data.editingStaffEmailId = null;
     persistDemoState();
     renderApp();
-    showToast(email ? "Почта для уведомлений сохранена" : "Почта для уведомлений убрана");
+    showToast(email ? "Почта сохранена" : "Почта убрана");
     return "";
   } catch (error) {
     return humanizeApiError(error, "Не удалось сохранить почту");
@@ -8316,15 +8316,15 @@ function showStaffScheduleEditError(form, message) {
   note.classList.remove("hidden");
 }
 
-// Почта для уведомлений админа: форма открывается кнопкой «Почта» в его строке.
+// Почта админа: форма открывается кнопкой «Почта» в его строке.
 function renderStaffEmailEditForm(user) {
   return `
     <form class="employee-centers-edit" data-staff-email-form="${escapeHtml(user.id)}">
       <label class="employee-email">
-        <span>Почта для уведомлений</span>
+        <span>Почта</span>
         <input type="email" name="email" value="${escapeHtml(user.email || "")}" maxlength="255" placeholder="name@example.com" />
       </label>
-      <div class="employee-centers__hint">На эту почту приходят уведомления: изменения графика работы и ФИО клиентов. Пустое поле убирает почту.</div>
+      <div class="employee-centers__hint">Пустое поле убирает почту. Уведомления об изменениях приходят в ntfy, а не на почту.</div>
       <div class="note employee-note employee-note--error hidden" data-staff-email-error></div>
       <div class="actions">
         <button class="primary-button" type="submit">Сохранить</button>
@@ -8476,13 +8476,13 @@ function renderEmployeePage() {
                                 <div class="actions">
                                   <span class="status ${user.is_active ? "ok" : "warn"}">${user.is_active ? "Активен" : "Отключен"}</span>
                                   <button class="ghost-button" type="button" data-edit-staff-schedule="${escapeHtml(user.id)}">График</button>
-                                  ${user.role?.code === "admin" ? `<button class="ghost-button" type="button" data-edit-staff-email="${escapeHtml(user.id)}" title="Почта, на которую приходят уведомления">Почта</button>` : ""}
+                                  ${user.role?.code === "admin" ? `<button class="ghost-button" type="button" data-edit-staff-email="${escapeHtml(user.id)}" title="Почта админа">Почта</button>` : ""}
                                   ${user.all_centers ? "" : `<button class="ghost-button" type="button" data-edit-staff-centers="${escapeHtml(user.id)}">Центры</button>`}
                                   ${user.is_active && Number(user.id) !== Number(appState.auth.userId) ? `<button class="ghost-button" type="button" data-delete-staff-user="${escapeHtml(user.id)}" data-delete-staff-name="${escapeHtml(user.full_name || user.login || "сотрудник")}">Удалить</button>` : ""}
                                 </div>
                               </div>
                               <div class="table-row__meta">${escapeHtml(user.login)} · ${escapeHtml(user.role?.name || "Без роли")} · ${escapeHtml(formatStaffCenterLabel(user))}</div>
-                              ${user.role?.code === "admin" ? `<div class="table-row__meta">Почта для уведомлений: ${escapeHtml(user.email || "не указана")}</div>` : ""}
+                              ${user.role?.code === "admin" ? `<div class="table-row__meta">Почта: ${escapeHtml(user.email || "не указана")}</div>` : ""}
                               ${
                                 Number(data.editingStaffCentersId) === Number(user.id)
                                   ? `
@@ -14877,7 +14877,7 @@ function bindContentEvents() {
     });
   });
 
-  // Почта для уведомлений админа: форма открывается кнопкой «Почта» в его строке.
+  // Почта админа: форма открывается кнопкой «Почта» в его строке.
   contentRoot.querySelectorAll("[data-edit-staff-email]").forEach((button) => {
     button.addEventListener("click", () => {
       const userId = Number(button.dataset.editStaffEmail || 0);

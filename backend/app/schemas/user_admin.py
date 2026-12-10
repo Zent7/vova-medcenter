@@ -125,7 +125,7 @@ class StaffScheduleUpdate(BaseModel):
 
 
 class StaffEmailUpdate(BaseModel):
-    # Почта сотрудника: на нее приходят уведомления админам. Пустое значение ее убирает.
+    # Почта сотрудника (контакт). Пустое значение ее убирает. Уведомления идут в ntfy, не на почту.
     email: str | None = None
 
     @field_validator("email", mode="before")

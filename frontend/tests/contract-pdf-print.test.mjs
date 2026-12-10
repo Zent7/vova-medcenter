@@ -174,7 +174,9 @@ test("если PDF не собрался, договор открывается 
 });
 
 test("кэш app.js поднят под печать договора в PDF", () => {
-  assert.match(indexSource, /app\.js\?v=20261209-contract-pdf-print-v3/);
+  // Токен не ниже поднятого под печать договора: следующие правки app.js поднимают его дальше.
+  const token = indexSource.match(/app\.js\?v=(\d{8})-/)?.[1];
+  assert.ok(token && token >= "20261209", `токен кэша app.js: ${token}`);
 });
 
 // «ОК + договор» (autoOpenFile) и кнопка «Договор» на странице документов (forceGenerate)

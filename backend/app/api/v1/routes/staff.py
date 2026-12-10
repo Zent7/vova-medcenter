@@ -303,7 +303,7 @@ def update_staff_email(
     _: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> StaffUserRead:
-    """Почта сотрудника: на нее приходят уведомления админам; пустое значение ее убирает."""
+    """Почта сотрудника; пустое значение ее убирает. Уведомления идут в ntfy, не на почту."""
     user = db.execute(select(User).options(*_staff_options()).where(User.id == user_id)).unique().scalar_one_or_none()
     if user is None or user.role.code not in STAFF_ROLE_CODES:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сотрудник не найден")

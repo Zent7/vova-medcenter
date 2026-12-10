@@ -15,12 +15,10 @@ class Settings(BaseSettings):
     document_template_overrides_dir: str = "storage/template-overrides"
     xml_exports_retention_days: int = 30
     xml_exports_timezone: str = "Europe/Moscow"
-    deletion_notify_email: str | None = None
-    smtp_host: str | None = None
-    smtp_port: int = 587
-    smtp_user: str | None = None
-    smtp_password: str | None = None
-    smtp_from: str | None = None
+    # Уведомления админам через ntfy: без NTFY_TOPIC они выключены. Токен нужен для закрытого топика.
+    ntfy_url: str = "https://ntfy.sh"
+    ntfy_topic: str | None = None
+    ntfy_token: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -138,7 +138,7 @@ Findings come back as `- [Pn] <title> — <absolute path>:<lines>`, P0 highest. 
 **Key env vars** (see `.env.example`):
 - `DATABASE_URL` — full SQLAlchemy URL
 - `GENERATED_DOCUMENTS_DIR` — where generated files land (default `storage/generated`)
-- `DELETION_NOTIFY_EMAIL`, `SMTP_*` — optional email notifications on soft-delete
+- `NTFY_URL`, `NTFY_TOPIC`, `NTFY_TOKEN` — optional admin notifications via ntfy (schedule and work-time changes, client name changes, deletions); no topic means no notifications. There is no email/SMTP sending.
 
 ## Document Generation
 

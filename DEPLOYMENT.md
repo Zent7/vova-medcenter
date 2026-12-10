@@ -36,12 +36,9 @@ DATABASE_URL=postgresql+psycopg://USER:PASSWORD@127.0.0.1:5432/medcenters
 FRONTEND_ORIGIN=https://your-domain.ru
 GENERATED_DOCUMENTS_DIR=/var/lib/medcenters/generated
 DOCUMENT_TEMPLATE_OVERRIDES_DIR=/var/lib/medcenters/template-overrides
-DELETION_NOTIFY_EMAIL=admin@your-domain.ru
-SMTP_HOST=smtp.your-provider.ru
-SMTP_PORT=587
-SMTP_USER=admin@your-domain.ru
-SMTP_PASSWORD=change-me
-SMTP_FROM=admin@your-domain.ru
+NTFY_URL=https://ntfy.sh
+NTFY_TOPIC=medcenter-change-me
+NTFY_TOKEN=
 ```
 
 Backend service command:

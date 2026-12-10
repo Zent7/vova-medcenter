@@ -56,7 +56,7 @@ def _notify_schedule(
     title: str,
     lines: list[str],
 ) -> None:
-    """Письмо админам об изменении графика сотрудника в медцентре. Вызывать после commit."""
+    """Уведомление админам (ntfy) об изменении графика сотрудника в медцентре. Вызывать после commit."""
     notify_change(
         background_tasks,
         db,

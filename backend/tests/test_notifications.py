@@ -1,11 +1,13 @@
-"""Уведомления админам: адреса админов, отправка в фоне и триггеры.
+"""Уведомления админам в ntfy: запрос к серверу ntfy, отправка в фоне и триггеры.
 
-Письмо уходит на почту активных админов (учетка с почтой в «Сотрудники»). Отправка идет в фоне
-после ответа, без SMTP ничего не уходит, а ошибка почты не ломает сохранение изменения.
-Триггеры: правка дня графика, первая смена, создание графика, смена времени смены, ФИО клиента.
+Уведомление публикуется в топик ntfy из настроек (NTFY_TOPIC), почта и SMTP не используются.
+Отправка идет в фоне после ответа, без топика ничего не уходит, а ошибка ntfy не ломает сохранение.
+Триггеры: правка дня графика, первая смена, создание графика, смена времени смены, ФИО клиента,
+удаление клиента.
 """
 
 from datetime import date, time
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -38,8 +40,8 @@ from app.schemas.work_schedule import WorkScheduleDayUpdate  # noqa: E402
 from app.services import notifications  # noqa: E402
 
 
-# Настоящая отправка, сохраненная до подмены в тестах: без SMTP она ничего не шлет.
-REAL_SEND_EMAIL = notifications.send_email
+# Настоящая отправка, сохраненная до подмены в тестах: без топика ntfy она ничего не шлет.
+REAL_SEND_NTFY = notifications.send_ntfy
 
 
 def schedule(pattern: str = "2/2", start: time = time(9), end: time = time(20), center_id: int = 1) -> StaffCenterScheduleCreate:
@@ -66,9 +68,13 @@ class NotificationTests(unittest.TestCase):
         Base.metadata.create_all(self.engine)
         self.Session = sessionmaker(bind=self.engine)
         self.sent: list[tuple[list[str], str, str]] = []
-        patcher = mock.patch.object(notifications, "send_email", side_effect=self._capture)
+        patcher = mock.patch.object(notifications, "send_ntfy", side_effect=self._capture)
         patcher.start()
         self.addCleanup(patcher.stop)
+        for name, value in (("ntfy_url", "https://ntfy.example.com/"), ("ntfy_topic", "medcenter-test"), ("ntfy_token", None)):
+            setting = mock.patch.object(notifications.settings, name, value)
+            setting.start()
+            self.addCleanup(setting.stop)
         with self.Session() as db:
             db.add(Center(id=1, code="center-a", name="Мед-Авто"))
             roles = {code: Role(code=code, name=code) for code in ("admin", "employee")}
@@ -117,8 +123,8 @@ class NotificationTests(unittest.TestCase):
         Base.metadata.drop_all(self.engine)
         self.engine.dispose()
 
-    def _capture(self, recipients, subject, body) -> bool:
-        self.sent.append((list(recipients), subject, body))
+    def _capture(self, title, message, *, tags=None) -> bool:
+        self.sent.append((list(tags or []), title, message))
         return True
 
     def _user(self, db, login: str) -> User:
@@ -126,15 +132,11 @@ class NotificationTests(unittest.TestCase):
 
     @staticmethod
     def _run(background: BackgroundTasks) -> None:
-        """Выполняет отложенные письма так же, как их выполнит сервер после ответа."""
+        """Выполняет отложенные уведомления так же, как их выполнит сервер после ответа."""
         for task in background.tasks:
             task.func(*task.args, **task.kwargs)
 
-    def test_only_active_admins_with_an_email_receive_changes(self):
-        with self.Session() as db:
-            self.assertEqual(notifications.admin_notification_emails(db), ["logdog3@yandex.ru"])
-
-    def test_a_change_is_sent_to_the_admin_email(self):
+    def test_a_change_is_sent_to_ntfy(self):
         with self.Session() as db:
             background = BackgroundTasks()
             notifications.notify_change(
@@ -143,28 +145,58 @@ class NotificationTests(unittest.TestCase):
             self.assertEqual(len(background.tasks), 1)
             self._run(background)
 
-        recipients, subject, body = self.sent[0]
-        self.assertEqual(recipients, ["logdog3@yandex.ru"])
-        self.assertEqual(subject, "Медцентр: Изменен график работы")
+        tags, title, body = self.sent[0]
+        self.assertEqual(tags, ["pencil2"])
+        self.assertEqual(title, "Медцентр: Изменен график работы")
         self.assertIn("Кто изменил: Евгений", body)
         self.assertIn("Сотрудник: Борис", body)
 
-    def test_no_admin_email_means_nothing_is_queued(self):
-        with self.Session() as db:
-            self._user(db, "admin").email = None
-            db.commit()
+    def test_no_ntfy_topic_means_nothing_is_queued(self):
+        with mock.patch.object(notifications.settings, "ntfy_topic", "  "), self.Session() as db:
             background = BackgroundTasks()
             notifications.notify_change(background, db, title="Изменен график работы", actor="Евгений", lines=[])
 
         self.assertEqual(background.tasks, [])
 
     def test_a_failed_send_is_logged_and_does_not_raise(self):
-        with mock.patch.object(notifications, "send_email", side_effect=OSError("smtp недоступен")):
-            notifications._deliver(["logdog3@yandex.ru"], "Медцентр: тест", "Текст")
+        with mock.patch.object(notifications, "send_ntfy", side_effect=OSError("ntfy недоступен")):
+            with self.assertLogs(notifications.logger, level="ERROR"):
+                notifications._deliver("Медцентр: тест", "Текст")
 
-    def test_nothing_is_sent_without_smtp_settings(self):
-        with mock.patch.object(notifications.settings, "smtp_host", None):
-            self.assertFalse(REAL_SEND_EMAIL(["logdog3@yandex.ru"], "Тема", "Текст"))
+    def test_nothing_is_sent_without_an_ntfy_topic(self):
+        with mock.patch.object(notifications.settings, "ntfy_topic", None), mock.patch(
+            "urllib.request.urlopen"
+        ) as urlopen:
+            self.assertFalse(REAL_SEND_NTFY("Тема", "Текст"))
+        urlopen.assert_not_called()
+
+    def test_ntfy_request_is_json_in_utf8_to_the_server(self):
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            self.assertTrue(REAL_SEND_NTFY("Медцентр: Изменено ФИО клиента", "Было: Петров", tags=["pencil2"]))
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(urlopen.call_args.kwargs["timeout"], notifications.NTFY_TIMEOUT_SECONDS)
+        self.assertEqual(request.full_url, "https://ntfy.example.com/")
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(request.get_header("Content-type"), "application/json")
+        self.assertIsNone(request.get_header("Authorization"))
+        self.assertEqual(
+            json.loads(request.data.decode("utf-8")),
+            {
+                "topic": "medcenter-test",
+                "title": "Медцентр: Изменено ФИО клиента",
+                "message": "Было: Петров",
+                "tags": ["pencil2"],
+            },
+        )
+
+    def test_ntfy_token_is_sent_as_bearer(self):
+        with mock.patch.object(notifications.settings, "ntfy_token", " tk_secret "), mock.patch(
+            "urllib.request.urlopen"
+        ) as urlopen:
+            REAL_SEND_NTFY("Тема", "Текст")
+
+        self.assertEqual(urlopen.call_args.args[0].get_header("Authorization"), "Bearer tk_secret")
 
     def test_staff_email_is_trimmed_and_checked(self):
         self.assertEqual(StaffEmailUpdate(email="  logdog3@yandex.ru ").email, "logdog3@yandex.ru")
@@ -315,6 +347,17 @@ class NotificationTests(unittest.TestCase):
         self.assertIn("Было: Петров Иван Иванович", body)
         self.assertIn("Стало: Иванов Иван Иванович", body)
         self.assertEqual(same_name.tasks, [])
+
+    def test_a_client_deletion_is_sent_to_ntfy(self):
+        with self.Session() as db:
+            admin = self._user(db, "admin")
+            created = clients_routes.create_client(client_create("Петров", [1]), db=db, current_user=admin)
+            clients_routes.delete_client(created.id, db=db, current_user=admin)
+
+        tags, title, body = self.sent[0]
+        self.assertEqual(tags, ["wastebasket"])
+        self.assertTrue(title.startswith("Медцентр: Удален клиент"))
+        self.assertIn("ФИО: Петров Иван Иванович", body)
 
 
 if __name__ == "__main__":

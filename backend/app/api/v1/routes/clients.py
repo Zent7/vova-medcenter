@@ -29,7 +29,7 @@ from app.services.audit import write_audit_log
 from app.services.client_centers import client_in_centers_condition, resolve_center_ids, set_client_centers
 from app.services.client_purge import count_client_data, delete_document_files, purge_all_clients
 from app.services.duplicates import build_duplicate_check_keys
-from app.services.notifications import build_deletion_email_body, notify_change, send_deletion_notification
+from app.services.notifications import build_deletion_body, notify_change, send_deletion_notification
 from app.services.system_user import get_system_user_id
 
 router = APIRouter()
@@ -551,7 +551,7 @@ def purge_all_clients_endpoint(
     try:
         send_deletion_notification(
             subject="Удалены все клиенты",
-            body=build_deletion_email_body(
+            body=build_deletion_body(
                 entity_label="все клиенты всех медцентров",
                 entity_id=0,
                 deleted_by=deleted_by,
@@ -564,7 +564,7 @@ def purge_all_clients_endpoint(
             ),
         )
     except Exception:
-        # Письмо не должно мешать работе; удаление уже записано в журнал аудита.
+        # Уведомление не должно мешать работе; удаление уже записано в журнал аудита.
         pass
     return ClientPurgeResult(**result, files_deleted=files_deleted)
 
@@ -749,7 +749,7 @@ def delete_client(
     try:
         send_deletion_notification(
             subject=f"Удален клиент №{client.patient_number}",
-            body=build_deletion_email_body(
+            body=build_deletion_body(
                 entity_label="клиент",
                 entity_id=client.id,
                 deleted_by=current_user.full_name,
@@ -761,7 +761,7 @@ def delete_client(
             ),
         )
     except Exception:
-        # Email must not block the operator workflow; audit log already keeps the deletion.
+        # The notification must not block the operator workflow; audit log already keeps the deletion.
         pass
 
 

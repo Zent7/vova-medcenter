@@ -26,7 +26,7 @@ from app.schemas.payment import PaymentRead
 from app.services.audit import write_audit_log
 from app.services.client_centers import ensure_client_in_center
 from app.services.medical_autofill import autofill_completed_doctors_for_service
-from app.services.notifications import build_deletion_email_body, send_deletion_notification
+from app.services.notifications import build_deletion_body, send_deletion_notification
 from app.services.system_user import get_system_user_id
 
 router = APIRouter()
@@ -314,7 +314,7 @@ def delete_encounter(
     try:
         send_deletion_notification(
             subject=f"Удалено обращение №{encounter.id}",
-            body=build_deletion_email_body(
+            body=build_deletion_body(
                 entity_label="обращение",
                 entity_id=encounter.id,
                 deleted_by=current_user.full_name,
