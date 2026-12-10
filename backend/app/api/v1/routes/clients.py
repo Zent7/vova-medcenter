@@ -550,6 +550,7 @@ def purge_all_clients_endpoint(
 
     try:
         send_deletion_notification(
+            db,
             subject="Удалены все клиенты",
             body=build_deletion_body(
                 entity_label="все клиенты всех медцентров",
@@ -748,6 +749,7 @@ def delete_client(
 
     try:
         send_deletion_notification(
+            db,
             subject=f"Удален клиент №{client.patient_number}",
             body=build_deletion_body(
                 entity_label="клиент",

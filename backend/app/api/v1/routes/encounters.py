@@ -313,6 +313,7 @@ def delete_encounter(
 
     try:
         send_deletion_notification(
+            db,
             subject=f"Удалено обращение №{encounter.id}",
             body=build_deletion_body(
                 entity_label="обращение",

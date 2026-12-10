@@ -196,6 +196,8 @@ const data = {
   staffCentersError: "",
   editingStaffScheduleId: null,
   editingStaffEmailId: null,
+  notificationSettings: null,
+  notificationSettingsError: "",
   lastCreatedStaffUser: null,
   reportSummary: null,
   reportLoading: false,
@@ -3522,6 +3524,8 @@ function signOutDemoStaff({ message = "Вы вышли из программы" 
   resetWorkStatus();
   resetAuditJournal();
   resetPrintAgents();
+  data.notificationSettings = null;
+  data.notificationSettingsError = "";
   appState.page = "start";
   appState.doctorExamModal = {
     isOpen: false,
@@ -3569,6 +3573,107 @@ async function loadStaffWorkspace() {
     data.staffLoading = false;
     renderApp();
   }
+  await loadNotificationSettings();
+}
+
+// Уведомления админам в ntfy: куда слать, задает админ в «Сотрудниках». Ошибка загрузки
+// показывается в самом блоке и не мешает списку сотрудников.
+async function loadNotificationSettings() {
+  try {
+    data.notificationSettings = await apiRequest("/notification-settings");
+    data.notificationSettingsError = "";
+  } catch (error) {
+    data.notificationSettingsError = humanizeApiError(error, "Не удалось загрузить настройки уведомлений");
+  }
+  renderApp();
+}
+
+// Сохраняет настройки. Ошибку возвращает, а форма остается с вводом.
+async function saveNotificationSettings(payload) {
+  try {
+    data.notificationSettings = await apiRequest("/notification-settings", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+      headers: {},
+    });
+    data.notificationSettingsError = "";
+    renderApp();
+    showToast(data.notificationSettings.source === "off" ? "Уведомления выключены" : "Настройки уведомлений сохранены");
+    return "";
+  } catch (error) {
+    return humanizeApiError(error, "Не удалось сохранить настройки уведомлений");
+  }
+}
+
+// Тестовое уведомление по сохраненным настройкам. Ошибку (например, отказ ntfy) возвращает.
+async function sendTestNotification() {
+  try {
+    const result = await apiRequest("/notification-settings/test", { method: "POST", headers: {} });
+    showToast(`Тестовое уведомление отправлено в топик ${result.topic}`, 4000);
+    return "";
+  } catch (error) {
+    return humanizeApiError(error, "Не удалось отправить тестовое уведомление");
+  }
+}
+
+function showNotificationSettingsError(form, message) {
+  const note = form.querySelector("[data-notification-settings-error]");
+  if (!note) return;
+  note.textContent = message;
+  note.classList.toggle("hidden", !message);
+}
+
+// Случайное имя топика: на ntfy.sh топик читает любой, кто знает имя, а в уведомлениях есть ФИО.
+function generateNotificationTopic() {
+  const bytes = new Uint8Array(12);
+  window.crypto.getRandomValues(bytes);
+  return `medcenter-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function renderNotificationSettingsCard() {
+  const settings = data.notificationSettings;
+  const status = !settings
+    ? "Загружаем настройки..."
+    : settings.source === "program"
+      ? `Уведомления включены: топик <strong>${escapeHtml(settings.active_topic)}</strong> на ${escapeHtml(settings.active_url)}.`
+      : settings.source === "server"
+        ? `Сейчас действуют настройки сервера: топик <strong>${escapeHtml(settings.active_topic)}</strong>. Сохраните свои, чтобы заменить их.`
+        : "Уведомления выключены: укажите топик и сохраните.";
+  return `
+    <section class="mini-card" id="notificationSettingsCard">
+      <h3>Уведомления ntfy</h3>
+      <div class="note">${status}</div>
+      <form class="field-grid cols-2" id="notificationSettingsForm">
+        <label class="field">
+          <span>Сервер ntfy</span>
+          <input name="ntfy_url" value="${escapeHtml(settings?.ntfy_url || "https://ntfy.sh")}" maxlength="255" placeholder="https://ntfy.sh" />
+        </label>
+        <label class="field">
+          <span>Топик</span>
+          <input name="ntfy_topic" value="${escapeHtml(settings?.ntfy_topic || "")}" maxlength="64" pattern="[A-Za-z0-9_\-]{1,64}" placeholder="medcenter-..." autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>Токен ${settings?.has_token ? "(задан)" : "(необязательно)"}</span>
+          <input name="ntfy_token" type="password" value="" maxlength="255" placeholder="${settings?.has_token ? "оставьте пустым, чтобы не менять" : "tk_... для закрытого топика"}" autocomplete="new-password" />
+        </label>
+        <label class="field">
+          <span>Убрать токен</span>
+          <input name="clear_token" type="checkbox" ${settings?.has_token ? "" : "disabled"} />
+        </label>
+        <div class="employee-centers__hint field--wide">
+          Уведомления о смене графика и времени работы, ФИО клиентов и удалениях приходят в приложение ntfy.
+          Придумайте длинное случайное имя топика (кнопка ниже) и подпишитесь на него в приложении ntfy:
+          на ntfy.sh топик может читать любой, кто знает имя. Пустой топик выключает уведомления из программы.
+        </div>
+        <div class="note employee-note employee-note--error field--wide ${data.notificationSettingsError ? "" : "hidden"}" data-notification-settings-error>${escapeHtml(data.notificationSettingsError)}</div>
+        <div class="actions field--wide">
+          <button class="primary-button" type="submit">Сохранить</button>
+          <button class="ghost-button" type="button" id="notificationTopicGenerate">Придумать топик</button>
+          <button class="ghost-button" type="button" id="notificationTestSend" title="Отправить тестовое уведомление по сохраненным настройкам" ${settings && settings.source !== "off" ? "" : "disabled"}>Проверить</button>
+        </div>
+      </form>
+    </section>
+  `;
 }
 
 async function createDemoStaffUser(payload) {
@@ -8515,6 +8620,7 @@ function renderEmployeePage() {
                     `
                 }
               </section>
+              ${renderNotificationSettingsCard()}
             </div>
           `
           : appState.auth.accessToken
@@ -14908,6 +15014,39 @@ function bindContentEvents() {
         showStaffEmailEditError(form, error);
       }
     });
+  });
+
+  // Уведомления ntfy: сохранение, случайный топик и тестовая отправка.
+  const notificationForm = contentRoot.querySelector("#notificationSettingsForm");
+  notificationForm?.addEventListener("input", () => showNotificationSettingsError(notificationForm, ""));
+  notificationForm?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const formData = new FormData(notificationForm);
+    const submitButton = notificationForm.querySelector('button[type="submit"]');
+    if (submitButton) submitButton.disabled = true;
+    const error = await saveNotificationSettings({
+      ntfy_url: String(formData.get("ntfy_url") || "").trim(),
+      ntfy_topic: String(formData.get("ntfy_topic") || "").trim(),
+      ntfy_token: String(formData.get("ntfy_token") || "").trim() || null,
+      clear_token: formData.get("clear_token") === "on",
+    });
+    if (error) {
+      if (submitButton) submitButton.disabled = false;
+      showNotificationSettingsError(notificationForm, error);
+    }
+  });
+  contentRoot.querySelector("#notificationTopicGenerate")?.addEventListener("click", () => {
+    const topicInput = notificationForm?.querySelector('input[name="ntfy_topic"]');
+    if (!topicInput) return;
+    topicInput.value = generateNotificationTopic();
+    showToast("Топик придуман: сохраните и подпишитесь на него в ntfy", 4000);
+  });
+  contentRoot.querySelector("#notificationTestSend")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    const error = await sendTestNotification();
+    button.disabled = false;
+    if (notificationForm) showNotificationSettingsError(notificationForm, error);
   });
 
   contentRoot.querySelectorAll("[data-delete-staff-user]").forEach((button) => {

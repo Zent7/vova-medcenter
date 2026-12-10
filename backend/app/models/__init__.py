@@ -13,6 +13,7 @@ from app.models.encounter_service import EncounterService
 from app.models.generated_document import GeneratedDocument
 from app.models.import_batch import ImportBatch
 from app.models.medical_record import MedicalRecord, MedicalRecordEntry
+from app.models.notification_settings import NotificationSettings
 from app.models.patient_consent import PatientConsent
 from app.models.payment import Payment
 from app.models.print_queue import PrintAgent, PrintJob
@@ -45,6 +46,7 @@ __all__ = [
     "ImportBatch",
     "MedicalRecord",
     "MedicalRecordEntry",
+    "NotificationSettings",
     "PatientConsent",
     "Payment",
     "PrintAgent",

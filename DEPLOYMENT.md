@@ -41,6 +41,8 @@ NTFY_TOPIC=medcenter-change-me
 NTFY_TOKEN=
 ```
 
+The `NTFY_*` variables are optional: an admin can set the ntfy server, topic and token in the app (Сотрудники → «Уведомления ntfy»), and those settings take priority.
+
 Backend service command:
 
 ```bash

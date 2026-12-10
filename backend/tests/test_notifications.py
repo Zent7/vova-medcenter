@@ -1,6 +1,7 @@
 """Уведомления админам в ntfy: запрос к серверу ntfy, отправка в фоне и триггеры.
 
-Уведомление публикуется в топик ntfy из настроек (NTFY_TOPIC), почта и SMTP не используются.
+Уведомление публикуется в топик ntfy: из настроек в программе, иначе из NTFY_* на сервере.
+Почта и SMTP не используются.
 Отправка идет в фоне после ответа, без топика ничего не уходит, а ошибка ntfy не ломает сохранение.
 Триггеры: правка дня графика, первая смена, создание графика, смена времени смены, ФИО клиента,
 удаление клиента.
@@ -40,7 +41,7 @@ from app.schemas.work_schedule import WorkScheduleDayUpdate  # noqa: E402
 from app.services import notifications  # noqa: E402
 
 
-# Настоящая отправка, сохраненная до подмены в тестах: без топика ntfy она ничего не шлет.
+# Настоящая отправка, сохраненная до подмены в тестах.
 REAL_SEND_NTFY = notifications.send_ntfy
 
 
@@ -68,6 +69,7 @@ class NotificationTests(unittest.TestCase):
         Base.metadata.create_all(self.engine)
         self.Session = sessionmaker(bind=self.engine)
         self.sent: list[tuple[list[str], str, str]] = []
+        self.configs: list[notifications.NtfyConfig] = []
         patcher = mock.patch.object(notifications, "send_ntfy", side_effect=self._capture)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -123,9 +125,9 @@ class NotificationTests(unittest.TestCase):
         Base.metadata.drop_all(self.engine)
         self.engine.dispose()
 
-    def _capture(self, title, message, *, tags=None) -> bool:
+    def _capture(self, config, title, message, *, tags=None) -> None:
+        self.configs.append(config)
         self.sent.append((list(tags or []), title, message))
-        return True
 
     def _user(self, db, login: str) -> User:
         return db.execute(select(User).where(User.login == login)).scalar_one()
@@ -161,18 +163,18 @@ class NotificationTests(unittest.TestCase):
     def test_a_failed_send_is_logged_and_does_not_raise(self):
         with mock.patch.object(notifications, "send_ntfy", side_effect=OSError("ntfy недоступен")):
             with self.assertLogs(notifications.logger, level="ERROR"):
-                notifications._deliver("Медцентр: тест", "Текст")
+                notifications._deliver(notifications.NtfyConfig("https://ntfy.sh", "t"), "Медцентр: тест", "Текст")
 
-    def test_nothing_is_sent_without_an_ntfy_topic(self):
-        with mock.patch.object(notifications.settings, "ntfy_topic", None), mock.patch(
-            "urllib.request.urlopen"
-        ) as urlopen:
-            self.assertFalse(REAL_SEND_NTFY("Тема", "Текст"))
-        urlopen.assert_not_called()
+    def test_nothing_is_configured_without_a_topic(self):
+        with mock.patch.object(notifications.settings, "ntfy_topic", None), self.Session() as db:
+            self.assertIsNone(notifications.resolve_ntfy_config(db))
+            notifications.send_deletion_notification(db, "Удален клиент", "Текст")
+        self.assertEqual(self.sent, [])
 
     def test_ntfy_request_is_json_in_utf8_to_the_server(self):
+        config = notifications.NtfyConfig("https://ntfy.example.com/", "medcenter-test")
         with mock.patch("urllib.request.urlopen") as urlopen:
-            self.assertTrue(REAL_SEND_NTFY("Медцентр: Изменено ФИО клиента", "Было: Петров", tags=["pencil2"]))
+            REAL_SEND_NTFY(config, "Медцентр: Изменено ФИО клиента", "Было: Петров", tags=["pencil2"])
 
         request = urlopen.call_args.args[0]
         self.assertEqual(urlopen.call_args.kwargs["timeout"], notifications.NTFY_TIMEOUT_SECONDS)
@@ -191,12 +193,15 @@ class NotificationTests(unittest.TestCase):
         )
 
     def test_ntfy_token_is_sent_as_bearer(self):
-        with mock.patch.object(notifications.settings, "ntfy_token", " tk_secret "), mock.patch(
-            "urllib.request.urlopen"
-        ) as urlopen:
-            REAL_SEND_NTFY("Тема", "Текст")
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            REAL_SEND_NTFY(notifications.NtfyConfig("https://ntfy.sh", "t", token="tk_secret"), "Тема", "Текст")
 
         self.assertEqual(urlopen.call_args.args[0].get_header("Authorization"), "Bearer tk_secret")
+
+    def test_server_settings_are_used_when_the_program_has_none(self):
+        with mock.patch.object(notifications.settings, "ntfy_token", " tk_env "), self.Session() as db:
+            config = notifications.resolve_ntfy_config(db)
+        self.assertEqual(config, notifications.NtfyConfig("https://ntfy.example.com/", "medcenter-test", "tk_env", "server"))
 
     def test_staff_email_is_trimmed_and_checked(self):
         self.assertEqual(StaffEmailUpdate(email="  logdog3@yandex.ru ").email, "logdog3@yandex.ru")

@@ -138,7 +138,7 @@ Findings come back as `- [Pn] <title> — <absolute path>:<lines>`, P0 highest. 
 **Key env vars** (see `.env.example`):
 - `DATABASE_URL` — full SQLAlchemy URL
 - `GENERATED_DOCUMENTS_DIR` — where generated files land (default `storage/generated`)
-- `NTFY_URL`, `NTFY_TOPIC`, `NTFY_TOKEN` — optional admin notifications via ntfy (schedule and work-time changes, client name changes, deletions); no topic means no notifications. There is no email/SMTP sending.
+- `NTFY_URL`, `NTFY_TOPIC`, `NTFY_TOKEN` — fallback for admin notifications via ntfy (schedule and work-time changes, client name changes, deletions). An admin normally sets the ntfy server, topic and token in the app (Сотрудники → «Уведомления ntfy», table `notification_settings`, API `/notification-settings`); those win over the env vars. No topic anywhere means no notifications. There is no email/SMTP sending.
 
 ## Document Generation
 
