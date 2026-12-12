@@ -60,5 +60,5 @@ test("придуманный топик длинный и случайный", (
 
 test("выход сбрасывает настройки уведомлений, кэш app.js поднят", () => {
   assert.match(functionBody("signOutDemoStaff"), /data\.notificationSettings = null;/);
-  assert.match(indexSource, /app\.js\?v=20261210-ntfy-settings-v1/);
+  assert.match(indexSource, /app\.js\?v=20261212-staff-delete-v1/);
 });

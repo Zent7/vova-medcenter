@@ -27,6 +27,17 @@ from app.services.work_schedule import AUDIT_ENTITY, audit_schedule_change, rate
 
 router = APIRouter()
 
+
+def release_deleted_login(user: User) -> None:
+    """Освобождает логин удаленной учетной записи, чтобы его можно было выдать снова.
+
+    Удаленная учетка, на которую ссылаются записи в программе, остается в базе ради истории,
+    но в списке сотрудников ее нет и войти под ней нельзя.
+    """
+    suffix = f"#удален-{user.id}"
+    if not user.login.endswith(suffix):
+        user.login = f"{user.login[: 100 - len(suffix)]}{suffix}"
+
 # Учетные записи бывают двух ролей: «Сотрудник» (врач и оператор в одной роли) и «Админ».
 # Встроенную учетку председателя убрала миграция 20261205_0035.
 STAFF_ROLE_CODES = ("employee", "admin")
@@ -90,8 +101,8 @@ def list_staff(_: User = Depends(require_admin), db: Session = Depends(get_db)) 
         select(User)
         .options(*_staff_options())
         .join(Role)
-        .where(Role.code.in_(STAFF_ROLE_CODES))
-        .order_by(User.is_active.desc(), User.full_name.asc(), User.id.asc())
+        .where(Role.code.in_(STAFF_ROLE_CODES), User.is_active.is_(True))
+        .order_by(User.full_name.asc(), User.id.asc())
     ).unique().scalars().all()
     return [StaffUserRead.model_validate(user) for user in users]
 
@@ -105,7 +116,11 @@ def create_staff(
 ) -> StaffUserRead:
     existing_user = db.execute(select(User).where(User.login == payload.login)).scalar_one_or_none()
     if existing_user is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Логин уже занят")
+        if existing_user.is_active:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Логин уже занят")
+        # Логин держит удаленная учетная запись (удалена до того, как удаление стало освобождать логин).
+        release_deleted_login(existing_user)
+        db.flush()
 
     role = db.execute(select(Role).where(Role.code == payload.role_code)).scalar_one_or_none()
     if role is None or role.code not in ASSIGNABLE_ROLE_CODES:
@@ -320,7 +335,12 @@ def delete_staff_user(
     current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> StaffUserDeleteResponse:
-    """Удаляет учетную запись; если по ней есть записи в программе, только отключает ее."""
+    """Удаляет учетную запись из списка сотрудников.
+
+    Без записей в программе учетная запись стирается. Если на нее ссылаются клиенты, документы,
+    бланки или журнал, строка остается в базе ради истории, но отключается, освобождает логин
+    и пропадает из списка, как и стертая.
+    """
     user = db.execute(
         select(User)
         .options(joinedload(User.role), selectinload(User.center_schedules))
@@ -354,10 +374,11 @@ def delete_staff_user(
         db.rollback()
         user = db.get(User, user_id)
         user.is_active = False
+        release_deleted_login(user)
         db.commit()
         return StaffUserDeleteResponse(
-            deleted=False,
-            message="Учетную запись нельзя удалить: по ней есть записи в программе. Она отключена и больше не сможет войти.",
+            deleted=True,
+            message="Учетная запись удалена. Ее записи в программе сохранены.",
         )
 
     if lost_schedule is not None:

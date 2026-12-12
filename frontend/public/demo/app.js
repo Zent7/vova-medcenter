@@ -3757,24 +3757,16 @@ async function updateDemoStaffEmail(userId, email) {
 async function deleteDemoStaffUser(userId, userName) {
   data.staffListError = "";
   try {
-    const result = await apiRequest(`/staff/${encodeURIComponent(userId)}`, {
+    await apiRequest(`/staff/${encodeURIComponent(userId)}`, {
       method: "DELETE",
       headers: {},
     });
-    if (result?.deleted) {
-      data.staffUsers = (data.staffUsers || []).filter((user) => Number(user.id) !== Number(userId));
-      if (Number(data.lastCreatedStaffUser?.id) === Number(userId)) {
-        data.lastCreatedStaffUser = null;
-      }
-    } else {
-      // По учетной записи есть записи в программе: сервер ее отключил, а не удалил.
-      data.staffUsers = (data.staffUsers || []).map((user) =>
-        Number(user.id) === Number(userId) ? { ...user, is_active: false } : user,
-      );
+    // Удаленная учетная запись пропадает из списка, даже если сервер оставил ее в базе ради истории.
+    data.staffUsers = (data.staffUsers || []).filter((user) => Number(user.id) !== Number(userId));
+    if (Number(data.lastCreatedStaffUser?.id) === Number(userId)) {
+      data.lastCreatedStaffUser = null;
     }
-    const message = result?.deleted
-      ? `Сотрудник ${userName || userId} удален`
-      : result?.message || `Сотрудник ${userName || userId} отключен`;
+    const message = `Сотрудник ${userName || userId} удален`;
     persistDemoState();
     renderApp();
     showToast(message);

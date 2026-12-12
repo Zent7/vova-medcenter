@@ -596,7 +596,8 @@ class StaffDeleteAuditTests(unittest.TestCase):
 
             result = staff_routes.delete_staff_user(user_id=worked_id, current_user=self._user(db, "admin"), db=db)
 
-            self.assertFalse(result.deleted)
+            # Из списка учетка ушла, но строка с графиком осталась в базе: графики не пропали.
+            self.assertTrue(result.deleted)
             self.assertFalse(db.get(User, worked_id).is_active)
             self.assertEqual(self._staff_delete_entries(db), [])
 

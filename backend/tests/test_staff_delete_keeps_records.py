@@ -1,8 +1,9 @@
-"""Учетную запись, по которой остались записи в программе, нельзя стереть.
+"""Удаленная учетная запись пропадает из списка сотрудников.
 
-На нее ссылаются клиенты, документы, бланки и журнал аудита, и стертая учетная запись
-оборвала бы историю работы. Такую учетную запись отключают: она остается в списке со
-статусом «Отключен» и больше не может войти. Учетную запись без записей удаляют.
+Учетную запись без записей в программе стирают. На учетную запись с записями ссылаются
+клиенты, документы, бланки и журнал аудита, и стертая строка оборвала бы историю работы:
+такую строку оставляют в базе отключенной, но в списке сотрудников ее больше нет, войти
+под ней нельзя, а ее логин освобождается для новой учетной записи.
 """
 
 from pathlib import Path
@@ -91,7 +92,7 @@ class StaffDeleteKeepsRecordsTests(unittest.TestCase):
             self.assertTrue(result.deleted)
             self.assertIsNone(db.execute(select(User).where(User.login == "clean")).scalar_one_or_none())
 
-    def test_account_with_records_is_deactivated_not_deleted(self):
+    def test_account_with_records_leaves_the_list_but_keeps_history(self):
         with self.Session() as db:
             admin = db.execute(select(User).where(User.login == "admin")).scalar_one()
             worked = db.execute(select(User).where(User.login == "worked")).scalar_one()
@@ -100,10 +101,45 @@ class StaffDeleteKeepsRecordsTests(unittest.TestCase):
 
             result = staff_routes.delete_staff_user(user_id=worked_id, current_user=admin, db=db)
 
-            self.assertFalse(result.deleted)
+            self.assertTrue(result.deleted)
             kept = db.get(User, worked_id)
             self.assertIsNotNone(kept)
             self.assertFalse(kept.is_active)
+            self.assertEqual(kept.full_name, "С записями")
+            listed = {user.id for user in staff_routes.list_staff(_=admin, db=db)}
+            self.assertNotIn(worked_id, listed)
+
+    def test_previously_disabled_accounts_are_not_listed(self):
+        # Учетки, которые раньше при удалении только отключались, тоже уходят из списка.
+        with self.Session() as db:
+            admin = db.execute(select(User).where(User.login == "admin")).scalar_one()
+            clean = db.execute(select(User).where(User.login == "clean")).scalar_one()
+            clean.is_active = False
+            db.commit()
+
+            listed = {user.login for user in staff_routes.list_staff(_=admin, db=db)}
+            self.assertEqual(listed, {"admin", "worked"})
+
+    def test_deleted_account_frees_its_login(self):
+        with self.Session() as db:
+            admin = db.execute(select(User).where(User.login == "admin")).scalar_one()
+            worked = db.execute(select(User).where(User.login == "worked")).scalar_one()
+            self._give_records(db, worked)
+            worked_id = worked.id
+            staff_routes.delete_staff_user(user_id=worked_id, current_user=admin, db=db)
+
+            self.assertNotEqual(db.get(User, worked_id).login, "worked")
+            self.assertIsNone(db.execute(select(User).where(User.login == "worked")).scalar_one_or_none())
+
+    def test_login_of_previously_disabled_account_can_be_reused(self):
+        with self.Session() as db:
+            clean = db.execute(select(User).where(User.login == "clean")).scalar_one()
+            clean.is_active = False
+            db.commit()
+            staff_routes.release_deleted_login(clean)
+            db.commit()
+            self.assertTrue(clean.login.startswith("clean#"))
+            self.assertIsNone(db.execute(select(User).where(User.login == "clean")).scalar_one_or_none())
 
     def test_deactivated_account_cannot_log_in(self):
         with self.Session() as db:

@@ -107,7 +107,8 @@ class StaffUserCreate(BaseModel):
 
 
 class StaffUserDeleteResponse(BaseModel):
-    # deleted=False: по учетной записи есть записи в программе, поэтому ее только отключили.
+    # Удаленная учетная запись пропадает из списка; если по ней есть записи в программе,
+    # строка остается в базе отключенной (ради истории), но ответ все равно deleted=True.
     deleted: bool
     message: str
 

@@ -112,11 +112,10 @@ class ChairmanAccountRoleMigrationTests(unittest.TestCase):
         self.assertEqual(self._role_codes(), ["admin", "employee"])
         with Session(self.engine) as db:
             self.assertEqual(db.execute(select(AuditLog.user_id)).scalar_one(), chairman_id)
-            # В списке сотрудников учетка видна отключенной, как любая отключенная учетка.
+            # Отключенная учетка считается удаленной: в списке сотрудников ее нет.
             admin = db.execute(select(User).where(User.login == "admin")).scalar_one()
-            listed = {user.login: user for user in staff_routes.list_staff(_=admin, db=db)}
-            self.assertEqual(set(listed), {"admin", "anna", "chairman"})
-            self.assertFalse(listed["chairman"].is_active)
+            listed = {user.login for user in staff_routes.list_staff(_=admin, db=db)}
+            self.assertEqual(listed, {"admin", "anna"})
 
     def test_open_chairman_session_ends_and_the_old_password_no_longer_signs_in(self):
         self._add_accounts({"chairman": "chairman", "anna": "employee"})
