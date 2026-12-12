@@ -37,7 +37,12 @@ from app.schemas.user_admin import (  # noqa: E402
     StaffScheduleUpdate,
     StaffUserCreate,
 )
-from app.schemas.work_schedule import WorkScheduleDayUpdate  # noqa: E402
+from app.schemas.work_schedule import (  # noqa: E402
+    WorkScheduleDayUpdate,
+    WorkScheduleFactItem,
+    WorkScheduleFactsUpdate,
+)
+from app.services import work_schedule as schedule_service  # noqa: E402
 from app.services import notifications  # noqa: E402
 
 
@@ -352,6 +357,64 @@ class NotificationTests(unittest.TestCase):
         self.assertIn("Было: Петров Иван Иванович", body)
         self.assertIn("Стало: Иванов Иван Иванович", body)
         self.assertEqual(same_name.tasks, [])
+
+    def test_a_typo_fix_in_the_client_name_is_not_reported(self):
+        with self.Session() as db:
+            admin = self._user(db, "admin")
+            created = clients_routes.create_client(client_create("Сидоров", [1]), db=db, current_user=admin)
+            for last_name in ("Сидорович", "Сидорова", "сидорова"):
+                background = BackgroundTasks()
+                clients_routes.update_client(
+                    created.id, client_update(last_name), background_tasks=background, current_user=admin, db=db
+                )
+                with self.subTest(last_name=last_name):
+                    self.assertEqual(background.tasks, [])
+
+    def test_name_typo_rules(self):
+        self.assertTrue(clients_routes.is_name_typo_fix("Иванов", "Иваное"))
+        self.assertTrue(clients_routes.is_name_typo_fix("Сидоров", "Сидорович"))
+        self.assertFalse(clients_routes.is_name_typo_fix("Петров", "Смирнов"))
+        # В коротком слове две буквы — уже другое слово.
+        self.assertFalse(clients_routes.is_name_typo_fix("Ян", "Ли"))
+        self.assertFalse(clients_routes.is_name_typo_fix("", "Иванович"))
+        self.assertTrue(
+            clients_routes.is_full_name_change(("Петров", "Семен", "Петрович"), ("Смирнов", "Андрей", "Степанович"))
+        )
+        self.assertFalse(
+            clients_routes.is_full_name_change(("Сидоров", "Николай", "Артемович"), ("Сидорович", "Николай", "Артемович"))
+        )
+
+    def test_a_fact_change_reports_only_the_changed_day(self):
+        with self.Session() as db:
+            boris = self._user(db, "boris")
+            for day in (3, 4, 5):
+                schedule_service.put_day(db, boris, 1, date(2026, 11, day), "shift", time(9), time(20))
+            schedule_service.put_facts(
+                db, boris, 1, [{"work_date": date(2026, 11, 3), "start_time": time(9, 30), "end_time": time(20)}]
+            )
+            db.commit()
+            background = BackgroundTasks()
+            schedule_routes.update_facts(
+                user_id=boris.id,
+                payload=WorkScheduleFactsUpdate(
+                    items=[
+                        WorkScheduleFactItem(work_date=date(2026, 11, 3), start_time=time(9, 30), end_time=time(20)),
+                        WorkScheduleFactItem(work_date=date(2026, 11, 4), start_time=time(9), end_time=time(21)),
+                        WorkScheduleFactItem(work_date=date(2026, 11, 5), start_time=None, end_time=None),
+                    ]
+                ),
+                background_tasks=background,
+                center_id=1,
+                admin=self._user(db, "admin"),
+                db=db,
+            )
+            self._run(background)
+
+        _, subject, body = self.sent[0]
+        self.assertEqual(subject, "Медцентр: Изменено фактическое время работы")
+        self.assertIn("04.11.2026: факт 09:00-21:00", body)
+        self.assertNotIn("03.11.2026", body)
+        self.assertNotIn("05.11.2026", body)
 
     def test_a_client_deletion_is_sent_to_ntfy(self):
         with self.Session() as db:

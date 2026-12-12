@@ -630,6 +630,31 @@ def client_name_parts(client: Client) -> tuple[str, str, str]:
     return tuple((value or "").strip() for value in (client.last_name, client.first_name, client.middle_name))
 
 
+def _edit_distance(a: str, b: str) -> int:
+    """Число вставок, удалений и замен букв, чтобы из a получить b (Левенштейн)."""
+    previous = list(range(len(b) + 1))
+    for i, char_a in enumerate(a, 1):
+        current = [i]
+        for j, char_b in enumerate(b, 1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (char_a != char_b)))
+        previous = current
+    return previous[-1]
+
+
+def is_name_typo_fix(before: str, after: str) -> bool:
+    """Правка части ФИО — исправление опечатки: отличие до 2 букв, и это меньше половины слова."""
+    before, after = before.casefold(), after.casefold()
+    if before == after:
+        return True
+    distance = _edit_distance(before, after)
+    return distance <= 2 and distance * 2 < max(len(before), len(after))
+
+
+def is_full_name_change(before: tuple[str, str, str], after: tuple[str, str, str]) -> bool:
+    """ФИО сменили, а не поправили: хотя бы фамилия, имя или отчество заменены другим словом."""
+    return any(not is_name_typo_fix(old, new) for old, new in zip(before, after))
+
+
 @router.put("/{client_id}", response_model=ClientRead)
 def update_client(
     client_id: int,
@@ -682,7 +707,8 @@ def update_client(
     )
     db.commit()
     name_after = client_name_parts(client)
-    if name_after != name_before:
+    # Опечатки (1-2 буквы) не шлем: уведомление только о смене ФИО.
+    if is_full_name_change(name_before, name_after):
         before_text = " ".join(part for part in name_before if part)
         after_text = " ".join(part for part in name_after if part)
         notify_change(
