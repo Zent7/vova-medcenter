@@ -391,6 +391,54 @@ class ScheduleAuditTests(unittest.TestCase):
                 {"center": "Центр А", "items": [{"date": "2026-11-04", "before": None, "after": "09:00-21:00"}]},
             )
 
+    def test_fact_notification_lists_only_changed_days(self):
+        with self.Session() as db:
+            boris = self._boris(db)
+            for day in (3, 4, 5):
+                service.put_day(db, boris, self.center_id, date(2026, 11, day), "shift", time(9), time(20))
+            service.put_facts(
+                db,
+                boris,
+                self.center_id,
+                [{"work_date": date(2026, 11, 5), "start_time": time(10), "end_time": time(19)}],
+            )
+            db.commit()
+
+            def save(items):
+                with mock.patch.object(schedule_routes, "notify_change") as notify:
+                    schedule_routes.update_facts(
+                        user_id=self.boris_id,
+                        payload=WorkScheduleFactsUpdate(items=items),
+                        background_tasks=BackgroundTasks(),
+                        center_id=self.center_id,
+                        admin=self._admin(db),
+                        db=db,
+                    )
+                return notify
+
+            # Форма шлет весь месяц: 3-е без правки, 4-е — новый факт, 5-е — факт снят.
+            notify = save(
+                [
+                    WorkScheduleFactItem(work_date=date(2026, 11, 3), start_time=None, end_time=None),
+                    WorkScheduleFactItem(work_date=date(2026, 11, 4), start_time=time(10, 1), end_time=time(22, 27)),
+                    WorkScheduleFactItem(work_date=date(2026, 11, 5), start_time=None, end_time=None),
+                ]
+            )
+            notify.assert_called_once()
+            self.assertEqual(
+                notify.call_args.kwargs["lines"][2:],
+                ["04.11.2026: факт 10:01-22:27", "05.11.2026: факт по отметкам «На работу»"],
+            )
+
+            # Повторное сохранение того же — ничего не поменялось, уведомления нет.
+            notify = save(
+                [
+                    WorkScheduleFactItem(work_date=date(2026, 11, 3), start_time=None, end_time=None),
+                    WorkScheduleFactItem(work_date=date(2026, 11, 4), start_time=time(10, 1), end_time=time(22, 27)),
+                ]
+            )
+            notify.assert_not_called()
+
     def test_month_generation_is_logged_for_each_employee_who_got_shifts(self):
         with self.Session() as db:
             self._boris_schedule(db).schedule_anchor_date = date(2026, 11, 1)

@@ -347,15 +347,12 @@ def update_facts(
             payload={"center": center.name, "items": fact_changes},
         )
     db.commit()
-    if changed:
+    # Форма шлет факт за весь месяц: в уведомление идут только дни, где факт действительно поменялся.
+    if fact_changes:
         lines = [
-            f"{item['work_date']:%d.%m.%Y}: "
-            + (
-                f"факт {service.format_time(item['start_time'])}-{service.format_time(item['end_time'])}"
-                if item["start_time"] is not None
-                else "факт по отметкам «На работу»"
-            )
-            for item in items
+            f"{date.fromisoformat(change['date']):%d.%m.%Y}: "
+            + (f"факт {change['after']}" if change["after"] is not None else "факт по отметкам «На работу»")
+            for change in fact_changes
         ]
         _notify_schedule(background_tasks, db, admin, user, center, "Изменено фактическое время работы", lines)
     return WorkScheduleChangeRead(changed=changed)
