@@ -1,10 +1,16 @@
-﻿let clientModalSelectedServices = new Set();
+﻿let clientModalSelectedServices = new Set();
+
+
+
 let clientModalServiceDetails = {};
 let clientModalSubmitAction = "save";
 // Центр, чей договор печатать после сохранения («ОК + договор Мед-Авто»); пусто — договор рабочего центра.
 let clientModalContractCenterName = "";
 let clientModalSexKey = "";
-
+
+
+
+
 const CLIENT_DRIVER_DEFAULT_CATEGORIES = ["B"];
 const CLIENT_DRIVER_CATEGORY_ROWS = [
   ["A", "B", "C", "D"],
@@ -28,13 +34,19 @@ const CLIENT_DRIVER_LIMITATION_ALIASES = {
   "Категории B, BE, B1": ["B BE", "BBE"],
   "Категории C, CE, D, DE, Tm, Tb, C1, D1, C1E, D1E": ["C CE", "CCE"],
 };
-const CLIENT_DRIVER_INDICATIONS = [
+const CLIENT_DRIVER_INDICATIONS = [
+
+
+
   "С ручным упр-ем",
   "С автоматич. трансмиссией",
   "Акустич. парковочная система",
   "ТС мед. изд. для коррекции зрения",
   "ТС мед. изд. для компенсации потери слуха",
-];
+];
+
+
+
 const CLIENT_ADDRESS_STORAGE_KEY = "vova-medcenter-address-suggestions-v1";
 // Район принадлежит улице, а не городу: в одном городе улицы разных районов.
 const CLIENT_STREET_DISTRICT_STORAGE_KEY = "vova-medcenter-street-districts-v1";
@@ -88,28 +100,93 @@ function bindClientNameCapitalization(form) {
   });
 }
 
-function loadClientAddressSuggestions() {
-  try {
-    const parsed = JSON.parse(window.localStorage?.getItem(CLIENT_ADDRESS_STORAGE_KEY) || "[]");
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveClientAddressSuggestion(entry = {}) {
-  const city = String(entry.city || "").trim();
-  if (!city) return;
-  const nextEntry = {
-    city,
-    subject: String(entry.subject || "").trim(),
-    district: String(entry.district || "").trim(),
-    street: String(entry.street || "").trim(),
-  };
-  const existing = loadClientAddressSuggestions().filter((item) => String(item.city || "").toLowerCase() !== city.toLowerCase());
-  window.localStorage?.setItem(CLIENT_ADDRESS_STORAGE_KEY, JSON.stringify([nextEntry, ...existing].slice(0, 60)));
-}
-
+function loadClientAddressSuggestions() {
+
+
+
+  try {
+
+
+
+    const parsed = JSON.parse(window.localStorage?.getItem(CLIENT_ADDRESS_STORAGE_KEY) || "[]");
+
+
+
+    return Array.isArray(parsed) ? parsed : [];
+
+
+
+  } catch {
+
+
+
+    return [];
+
+
+
+  }
+
+
+
+}
+
+
+
+
+
+
+
+function saveClientAddressSuggestion(entry = {}) {
+
+
+
+  const city = String(entry.city || "").trim();
+
+
+
+  if (!city) return;
+
+
+
+  const nextEntry = {
+
+
+
+    city,
+
+
+
+    subject: String(entry.subject || "").trim(),
+
+
+
+    district: String(entry.district || "").trim(),
+
+
+
+    street: String(entry.street || "").trim(),
+
+
+
+  };
+
+
+
+  const existing = loadClientAddressSuggestions().filter((item) => String(item.city || "").toLowerCase() !== city.toLowerCase());
+
+
+
+  window.localStorage?.setItem(CLIENT_ADDRESS_STORAGE_KEY, JSON.stringify([nextEntry, ...existing].slice(0, 60)));
+
+
+
+}
+
+
+
+
+
+
 // Невидимые различия из старой базы и Word: неразрывные пробел и дефис, тире
 // вместо дефиса, мягкий перенос, пробелы вокруг дефиса. Без этой чистки в
 // подсказках стоял десяток одинаковых на вид «Санкт-Петербургов».
@@ -472,12 +549,30 @@ function parseClientAddressSuggestion(addressText = "") {
 }
 
 function getClientAddressSuggestionsFromClients() {
-  const clients = [...(data?.backendClients || []), ...(data?.clients || [])];
-  return clients
-    .map((client) => {
-      const raw = client?.rawApiClient || {};
-      return parseClientAddressSuggestion(client?.registration || raw.registration_text || raw.address_text || "");
-    })
+  const clients = [...(data?.backendClients || []), ...(data?.clients || [])];
+
+
+
+  return clients
+
+
+
+    .map((client) => {
+
+
+
+      const raw = client?.rawApiClient || {};
+
+
+
+      return parseClientAddressSuggestion(client?.registration || raw.registration_text || raw.address_text || "");
+
+
+
+    })
+
+
+
     .filter((item) => item?.city);
 }
 
@@ -505,7 +600,10 @@ function getClientAddressFieldOptions(name) {
     normalizeClientPlaceName,
   );
 }
-
+
+
+
+
 // Один город — одна подсказка. Пишется так, как в списке готовых городов, а
 // город не из списка — без «г.» и невидимых знаков.
 function getClientAddressOptions() {
@@ -519,8 +617,14 @@ function getClientAddressOptions() {
     byCity.set(key, { ...item, city, subject: cleanClientPlaceName(item.subject) });
   });
   return Array.from(byCity.values());
-}
-
+}
+
+
+
+
+
+
+
 // Улицы, которые уже вводили: город, улица (без типа), тип и район. Свежие
 // сохранения идут первыми, потом адреса клиентов из базы.
 function getClientStreetOptions() {
@@ -628,29 +732,72 @@ function renderClientAddressDatalists() {
     </datalist>
   `;
 }
-
+
+
+
+
 function bindClientAddressAutocomplete(form, { defaultCountry = true } = {}) {
-  const countryInput = form?.elements.country;
-  const cityInput = form?.elements.city;
-  const subjectInput = form?.elements.subject;
-  const districtInput = form?.elements.district;
-  if (!cityInput || !subjectInput || !districtInput) return;
-
+  const countryInput = form?.elements.country;
+
+
+
+  const cityInput = form?.elements.city;
+
+
+
+  const subjectInput = form?.elements.subject;
+
+
+
+  const districtInput = form?.elements.district;
+
+
+
+  if (!cityInput || !subjectInput || !districtInput) return;
+
+
+
+
+
+
+
   if (defaultCountry && countryInput && !String(countryInput.value || "").trim()) {
-    countryInput.value = CLIENT_DEFAULT_COUNTRY;
-  }
-
+    countryInput.value = CLIENT_DEFAULT_COUNTRY;
+
+
+
+  }
+
+
+
+
+
+
+
   // Регион и район, набранные руками, подсказка не перезаписывает: раньше
-  // подсказка для Санкт-Петербурга стирала введённый район.  [subjectInput, districtInput].forEach((input) => {    input.addEventListener("input", () => {      delete input.dataset.autofilled;    });  });  // Город подставляет только субъект РФ. Район зависит от улицы, а не от
+  // подсказка для Санкт-Петербурга стирала введённый район.
+  [subjectInput, districtInput].forEach((input) => {
+    input.addEventListener("input", () => {
+      delete input.dataset.autofilled;
+    });
+  });
+
+  // Город подставляет только субъект РФ. Район зависит от улицы, а не от
   // города: у Санкт-Петербурга их десятки.
   const applyCitySubject = () => {
     const city = normalizeClientPlaceName(cityInput.value);
     const preset = city ? getClientAddressOptions().find((item) => normalizeClientPlaceName(item.city) === city) : null;
     if (!preset?.subject) {
-      if (subjectInput.dataset.autofilled === "true") subjectInput.value = "";      delete subjectInput.dataset.autofilled;      return;    }    if (String(subjectInput.value || "").trim() && subjectInput.dataset.autofilled !== "true") return;
+      if (subjectInput.dataset.autofilled === "true") subjectInput.value = "";
+      delete subjectInput.dataset.autofilled;
+      return;
+    }
+    if (String(subjectInput.value || "").trim() && subjectInput.dataset.autofilled !== "true") return;
     subjectInput.value = preset.subject;
     subjectInput.dataset.autofilled = "true";
-  };  // Улица, которую уже вводили в этом городе, ставит свой район (и тип улицы,
+  };
+
+  // Улица, которую уже вводили в этом городе, ставит свой район (и тип улицы,
   // если он не выбран).
   const streetInput = form.elements.street;
   const streetTypeInput = form.elements.streetType;
@@ -676,7 +823,8 @@ function bindClientAddressAutocomplete(form, { defaultCountry = true } = {}) {
   const refreshStreetDatalist = () => {
     if (streetDatalist) streetDatalist.innerHTML = renderClientStreetDatalistOptions(cityInput.value, streetOptions);
   };
-  const onCityChange = () => {
+
+  const onCityChange = () => {
     applyCitySubject();
     refreshStreetDatalist();
     applyStreetDistrict();
@@ -688,34 +836,118 @@ function bindClientAddressAutocomplete(form, { defaultCountry = true } = {}) {
   streetInput?.addEventListener("change", applyStreetDistrict);
   refreshStreetDatalist();
 
-  const saveCurrentAddress = () => {
-    saveClientAddressSuggestion({
-      subject: form.elements.subject?.value,
-      district: form.elements.district?.value,
-      city: form.elements.city?.value,
-      street: form.elements.street?.value,
-    });
-  };
-  ["subject", "district", "city", "street"].forEach((name) => {
-    const input = form.elements[name];
-    input?.addEventListener("change", saveCurrentAddress);
-    input?.addEventListener("blur", saveCurrentAddress);
-  });
-}
-
-function getActiveClientServiceGroups() {
-  return serviceGroups
-    .filter((group) => group.isActive !== false)
-    .slice()
-    .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
-}
-
-function getVisibleClientServices(groupId) {
-  const visibleServices = structuredServices
-    .filter((service) => service.isActive !== false)
-    .filter((service) => String(service.groupId) === String(groupId))
-    .filter((service) => {
-      const normalizedName = String(service.name || "").trim().toLowerCase();
+  const saveCurrentAddress = () => {
+
+
+
+    saveClientAddressSuggestion({
+
+
+
+      subject: form.elements.subject?.value,
+
+
+
+      district: form.elements.district?.value,
+
+
+
+      city: form.elements.city?.value,
+
+
+
+      street: form.elements.street?.value,
+
+
+
+    });
+
+
+
+  };
+
+
+
+  ["subject", "district", "city", "street"].forEach((name) => {
+
+
+
+    const input = form.elements[name];
+
+
+
+    input?.addEventListener("change", saveCurrentAddress);
+
+
+
+    input?.addEventListener("blur", saveCurrentAddress);
+
+
+
+  });
+
+
+
+}
+
+
+
+
+
+
+
+function getActiveClientServiceGroups() {
+
+
+
+  return serviceGroups
+
+
+
+    .filter((group) => group.isActive !== false)
+
+
+
+    .slice()
+
+
+
+    .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+
+
+
+}
+
+
+
+
+
+
+
+function getVisibleClientServices(groupId) {
+
+
+
+  const visibleServices = structuredServices
+
+
+
+    .filter((service) => service.isActive !== false)
+
+
+
+    .filter((service) => String(service.groupId) === String(groupId))
+
+
+
+    .filter((service) => {
+
+
+
+      const normalizedName = String(service.name || "").trim().toLowerCase();
+
+
+
       const hasDetailedEkgService = structuredServices.some(
         (candidate) =>
           candidate.isActive !== false &&
@@ -723,33 +955,114 @@ function getVisibleClientServices(groupId) {
           String(candidate.name || "").trim().toLowerCase() === "экг без расшифровки",
       );
       return normalizedName !== "водительская после лишения" && normalizedName !== "ву после лишения" && !normalizedName.includes("дубл") && !(hasDetailedEkgService && normalizedName === "экг");
-    })
-    .slice();
-
-  const uniqueVisibleServices = [];
-  const seenServiceNames = new Set();
-
-  visibleServices.forEach((service) => {
-    const normalizedName = String(service.name || "").trim().toLowerCase();
-    if (!normalizedName || seenServiceNames.has(normalizedName)) return;
-    seenServiceNames.add(normalizedName);
-    uniqueVisibleServices.push(service);
-  });
-
-  return uniqueVisibleServices;
-}
-
-function getClientModalSelectedServicesFromDom() {
-  actionModalContent.querySelectorAll('#serviceSelectorContainer input[name="services"]').forEach((input) => {
-    if (input.checked) {
-      clientModalSelectedServices.add(input.value);
-    } else {
-      clientModalSelectedServices.delete(input.value);
-    }
-  });
-  return Array.from(clientModalSelectedServices);
-}
-
+    })
+
+
+
+    .slice();
+
+
+
+
+
+
+
+  const uniqueVisibleServices = [];
+
+
+
+  const seenServiceNames = new Set();
+
+
+
+
+
+
+
+  visibleServices.forEach((service) => {
+
+
+
+    const normalizedName = String(service.name || "").trim().toLowerCase();
+
+
+
+    if (!normalizedName || seenServiceNames.has(normalizedName)) return;
+
+
+
+    seenServiceNames.add(normalizedName);
+
+
+
+    uniqueVisibleServices.push(service);
+
+
+
+  });
+
+
+
+
+
+
+
+  return uniqueVisibleServices;
+
+
+
+}
+
+
+
+
+
+
+
+function getClientModalSelectedServicesFromDom() {
+
+
+
+  actionModalContent.querySelectorAll('#serviceSelectorContainer input[name="services"]').forEach((input) => {
+
+
+
+    if (input.checked) {
+
+
+
+      clientModalSelectedServices.add(input.value);
+
+
+
+    } else {
+
+
+
+      clientModalSelectedServices.delete(input.value);
+
+
+
+    }
+
+
+
+  });
+
+
+
+  return Array.from(clientModalSelectedServices);
+
+
+
+}
+
+
+
+
+
+
+
 // Водительскую и тракторную справку могут взять вместе, у каждой свои
 // категории. Водительская идёт первой: ограничения и показания — её.
 function getClientSelectedCertificateServices(selectedServices = []) {
@@ -807,7 +1120,10 @@ function getClientDriverFlagsFromForm(fieldName) {
 
 
 }
-
+
+
+
+
 function isClientDriverPanelRendered() {
   return Boolean(actionModalContent?.querySelector(".client-driver-classic"));
 }
@@ -844,15 +1160,42 @@ function getClientDriverDetailFromForm(selectedServices = []) {
   };
 }
 
-function renderClientClassicCheckbox(name, value, label, checked = false) {
-  return `
-    <label class="client-classic-checkbox">
-      <span>${escapeHtml(label)}</span>
-      <input type="checkbox" name="${escapeHtml(name)}" value="${escapeHtml(value)}" ${checked ? "checked" : ""} />
-    </label>
-  `;
-}
-
+function renderClientClassicCheckbox(name, value, label, checked = false) {
+
+
+
+  return `
+
+
+
+    <label class="client-classic-checkbox">
+
+
+
+      <span>${escapeHtml(label)}</span>
+
+
+
+      <input type="checkbox" name="${escapeHtml(name)}" value="${escapeHtml(value)}" ${checked ? "checked" : ""} />
+
+
+
+    </label>
+
+
+
+  `;
+
+
+
+}
+
+
+
+
+
+
+
 function renderClientCertificateCategories(service, categories, withLabel = false) {
   const isTractor = isTractorService(service);
   const inputName = getClientCategoryInputName(service);
@@ -963,16 +1306,46 @@ function bindClientDriverCategoryCheckboxes() {
   });
 }
 
-function getClientServiceItemsByNames(selectedServices = []) {
-  return selectedServices
-    .map((name) => getServerServiceByName(name) || structuredServices.find((service) => service.name === name))
-    .filter(Boolean);
-}
-
-function getClientServiceDetailKey(service) {
-  return String(getServiceToken(service) || service?.name || "");
-}
-
+function getClientServiceItemsByNames(selectedServices = []) {
+
+
+
+  return selectedServices
+
+
+
+    .map((name) => getServerServiceByName(name) || structuredServices.find((service) => service.name === name))
+
+
+
+    .filter(Boolean);
+
+
+
+}
+
+
+
+
+
+
+
+function getClientServiceDetailKey(service) {
+
+
+
+  return String(getServiceToken(service) || service?.name || "");
+
+
+
+}
+
+
+
+
+
+
+
 // Лишение прав: водительская комиссия стоит 1500 ₽ вместо цены категорий. Цену
 // берём из услуги «Водительская после лишения» в «Услугах»; без неё — 1500 ₽.
 const LICENSE_REVOCATION_PRICE = 1500;
@@ -990,31 +1363,103 @@ function isLicenseRevocationChecked() {
   return Boolean(actionModalContent.querySelector('input[name="clientDriverLicenseRevoked"]')?.checked);
 }
 
-function getDefaultServiceUnitPrice(service) {
-  if (service && isDriverService(service)) {
+function getDefaultServiceUnitPrice(service) {
+
+
+
+  if (service && isDriverService(service)) {
+
+
+
     if (isLicenseRevocationChecked()) return getLicenseRevocationPrice();
-    return getDriverCategoryPrice(normalizeDriverCategories(getClientDriverCategoriesFromForm()));
-  }
-  return Number(service?.price || 0);
-}
-
-function syncClientPaymentRowsFromDom() {
-  actionModalContent.querySelectorAll("[data-client-payment-service]").forEach((row) => {
-    const serviceKey = row.dataset.clientPaymentService;
-    if (!serviceKey) return;
-    const current = clientModalServiceDetails[serviceKey] || {};
-    clientModalServiceDetails[serviceKey] = {
-      ...current,
-      unitPrice: Number(row.querySelector('[name="clientServicePrice"]')?.value || 0),
-      paymentType: row.querySelector('[name="clientServicePaymentType"]')?.value || current.paymentType || "cash",
-      comment: row.querySelector('[name="clientServiceComment"]')?.value || "",
-    };
-  });
-}
-
-function getClientServiceDraftDetail(service) {
-  const key = getClientServiceDetailKey(service);
-  const existing = clientModalServiceDetails[key] || {};
+    return getDriverCategoryPrice(normalizeDriverCategories(getClientDriverCategoriesFromForm()));
+
+
+
+  }
+
+
+
+  return Number(service?.price || 0);
+
+
+
+}
+
+
+
+
+
+
+
+function syncClientPaymentRowsFromDom() {
+
+
+
+  actionModalContent.querySelectorAll("[data-client-payment-service]").forEach((row) => {
+
+
+
+    const serviceKey = row.dataset.clientPaymentService;
+
+
+
+    if (!serviceKey) return;
+
+
+
+    const current = clientModalServiceDetails[serviceKey] || {};
+
+
+
+    clientModalServiceDetails[serviceKey] = {
+
+
+
+      ...current,
+
+
+
+      unitPrice: Number(row.querySelector('[name="clientServicePrice"]')?.value || 0),
+
+
+
+      paymentType: row.querySelector('[name="clientServicePaymentType"]')?.value || current.paymentType || "cash",
+
+
+
+      comment: row.querySelector('[name="clientServiceComment"]')?.value || "",
+
+
+
+    };
+
+
+
+  });
+
+
+
+}
+
+
+
+
+
+
+
+function getClientServiceDraftDetail(service) {
+
+
+
+  const key = getClientServiceDetailKey(service);
+
+
+
+  const existing = clientModalServiceDetails[key] || {};
+
+
+
   const defaultUnitPrice = getDefaultServiceUnitPrice(service);
 
   const existingUnitPrice = Number(existing.unitPrice);
@@ -1023,83 +1468,230 @@ function getClientServiceDraftDetail(service) {
     && existing.unitPrice !== undefined
     && existingUnitPrice === 0
     && defaultUnitPrice > 0;
-  return {
-    ...existing,
+  return {
+
+
+
+    ...existing,
+
+
+
     unitPrice: shouldRefreshSemtPrice
       ? defaultUnitPrice
       : Number(existing.unitPrice ?? defaultUnitPrice ?? 0),
-    paymentType: existing.paymentType || "cash",
-    comment: existing.comment || "",
-  };
-}
-
-function getClientPaymentRowsTotal() {
-  return Array.from(actionModalContent.querySelectorAll('[name="clientServicePrice"]'))
-    .reduce((sum, input) => sum + Number(input.value || 0), 0);
-}
-
+    paymentType: existing.paymentType || "cash",
+
+
+
+    comment: existing.comment || "",
+
+
+
+  };
+
+
+
+}
+
+
+
+
+
+
+
+function getClientPaymentRowsTotal() {
+
+
+
+  return Array.from(actionModalContent.querySelectorAll('[name="clientServicePrice"]'))
+
+
+
+    .reduce((sum, input) => sum + Number(input.value || 0), 0);
+
+
+
+}
+
+
+
+
+
+
+
 function updateClientPaymentTotal() {
   const totalNode = document.getElementById("clientPaymentTotalValue");
   const total = getClientPaymentRowsTotal();
   if (totalNode) totalNode.textContent = Number(total || 0).toLocaleString("ru-RU");
 }
-
+
+
+
+
 function renderClientPaymentRows(selectedServices = []) {
-  const serviceItems = getClientServiceItemsByNames(selectedServices);
-  if (!serviceItems.length) {
-    return "";
-  }
-
-  const rows = serviceItems.map((service) => {
-    const serviceKey = getClientServiceDetailKey(service);
-    const detail = getClientServiceDraftDetail(service);
-    return `
-      <div class="client-payment-row" data-client-payment-service="${escapeHtml(serviceKey)}">
+  const serviceItems = getClientServiceItemsByNames(selectedServices);
+
+
+
+  if (!serviceItems.length) {
+
+
+
+    return "";
+
+
+
+  }
+
+
+
+
+
+
+
+  const rows = serviceItems.map((service) => {
+
+
+
+    const serviceKey = getClientServiceDetailKey(service);
+
+
+
+    const detail = getClientServiceDraftDetail(service);
+
+
+
+    return `
+
+
+
+      <div class="client-payment-row" data-client-payment-service="${escapeHtml(serviceKey)}">
+
+
+
         <div class="client-payment-row__service">
           <span>${escapeHtml(service.name)}</span>
           <button type="button" class="client-payment-row__remove" data-remove-client-service="${escapeHtml(service.name)}" aria-label="Удалить услугу ${escapeHtml(service.name)}">×</button>
         </div>
-        <label class="field">
+        <label class="field">
+
+
+
           <span>Цена</span>
-          <input name="clientServicePrice" type="number" min="0" step="0.01" value="${Number(detail.unitPrice || 0)}" />
-        </label>
-        <label class="field">
+          <input name="clientServicePrice" type="number" min="0" step="0.01" value="${Number(detail.unitPrice || 0)}" />
+
+
+
+        </label>
+
+
+
+        <label class="field">
+
+
+
           <span>Оплата</span>
-          <select name="clientServicePaymentType">
+          <select name="clientServicePaymentType">
+
+
+
             <option value="cash" ${detail.paymentType === "cash" ? "selected" : ""}>нал</option>
             <option value="invoice" ${detail.paymentType === "invoice" || detail.paymentType === "card" ? "selected" : ""}>безнал</option>
-          </select>
-        </label>
-        <label class="field client-payment-row__comment">
+          </select>
+
+
+
+        </label>
+
+
+
+        <label class="field client-payment-row__comment">
+
+
+
           <span>Комментарий</span>
           <input name="clientServiceComment" value="${escapeHtml(detail.comment || "")}" placeholder="скидка, договоренность" />
-        </label>
-      </div>
-    `;
-  }).join("");
-
-  return `
-    <div class="client-payment-block">
+        </label>
+
+
+
+      </div>
+
+
+
+    `;
+
+
+
+  }).join("");
+
+
+
+
+
+
+
+  return `
+
+
+
+    <div class="client-payment-block">
+
+
+
       <div class="client-payment-block__head">
         <strong>Выбранные услуги</strong>
         <span>Итого: <b id="clientPaymentTotalValue">0</b> ₽</span>
-      </div>
-      <div class="client-payment-list">${rows}</div>
-    </div>
-  `;
-}
-
-function bindClientPaymentRows() {
-  actionModalContent.querySelectorAll("[data-client-payment-service]").forEach((row) => {
+      </div>
+
+
+
+      <div class="client-payment-list">${rows}</div>
+
+
+
+    </div>
+
+
+
+  `;
+
+
+
+}
+
+
+
+
+
+
+
+function bindClientPaymentRows() {
+
+
+
+  actionModalContent.querySelectorAll("[data-client-payment-service]").forEach((row) => {
+
+
+
     row.querySelectorAll("input, select").forEach((input) => {
       input.addEventListener("input", () => {
         syncClientPaymentRowsFromDom();
-        if (input.name === "clientServicePrice") updateClientPaymentTotal();
+        if (input.name === "clientServicePrice") updateClientPaymentTotal();
+
+
+
       });
       input.addEventListener("change", () => {
         syncClientPaymentRowsFromDom();
-        if (input.name === "clientServicePrice") updateClientPaymentTotal();
-      });
+        if (input.name === "clientServicePrice") updateClientPaymentTotal();
+
+
+
+      });
+
+
+
     });
   });
 
@@ -1148,39 +1740,135 @@ function removeClientSelectedService(serviceName = "") {
     bindClientPaymentRows();
   }
 }
-
-function refreshClientPaymentPanel({ driverCategoriesChanged = false } = {}) {
-  syncClientPaymentRowsFromDom();
-  const selectedServices = getClientModalSelectedServicesFromDom();
-  const selectedDriverService = getClientSelectedDriverService(selectedServices);
+
+
+
+
+function refreshClientPaymentPanel({ driverCategoriesChanged = false } = {}) {
+
+
+
+  syncClientPaymentRowsFromDom();
+
+
+
+  const selectedServices = getClientModalSelectedServicesFromDom();
+
+
+
+  const selectedDriverService = getClientSelectedDriverService(selectedServices);
+
+
+
   if (driverCategoriesChanged && selectedDriverService && isDriverService(selectedDriverService)) {
-    const driverKey = getClientServiceDetailKey(selectedDriverService);
-    const current = clientModalServiceDetails[driverKey] || {};
-    clientModalServiceDetails[driverKey] = {
-      ...current,
-      unitPrice: getDefaultServiceUnitPrice(selectedDriverService),
-    };
-  }
-  const container = document.getElementById("clientPaymentContainer");
-  if (!container) return;
-  container.innerHTML = renderClientPaymentRows(selectedServices);
-  bindClientPaymentRows();
-}
-
-function buildClientServiceDetails(selectedServices = []) {
-  syncClientPaymentRowsFromDom();
-  const details = {};
-  const serviceItems = getClientServiceItemsByNames(selectedServices);
-  serviceItems.forEach((service) => {
-    const serviceId = getClientServiceDetailKey(service);
-    const draft = getClientServiceDraftDetail(service);
-    details[serviceId] = {
-      unitPrice: Number(draft.unitPrice || 0),
-      paymentType: draft.paymentType || "cash",
-      comment: draft.comment || "",
-    };
-  });
-
+    const driverKey = getClientServiceDetailKey(selectedDriverService);
+
+
+
+    const current = clientModalServiceDetails[driverKey] || {};
+
+
+
+    clientModalServiceDetails[driverKey] = {
+
+
+
+      ...current,
+
+
+
+      unitPrice: getDefaultServiceUnitPrice(selectedDriverService),
+
+
+
+    };
+
+
+
+  }
+
+
+
+  const container = document.getElementById("clientPaymentContainer");
+
+
+
+  if (!container) return;
+
+
+
+  container.innerHTML = renderClientPaymentRows(selectedServices);
+
+
+
+  bindClientPaymentRows();
+
+
+
+}
+
+
+
+
+
+
+
+function buildClientServiceDetails(selectedServices = []) {
+
+
+
+  syncClientPaymentRowsFromDom();
+
+
+
+  const details = {};
+
+
+
+  const serviceItems = getClientServiceItemsByNames(selectedServices);
+
+
+
+  serviceItems.forEach((service) => {
+
+
+
+    const serviceId = getClientServiceDetailKey(service);
+
+
+
+    const draft = getClientServiceDraftDetail(service);
+
+
+
+    details[serviceId] = {
+
+
+
+      unitPrice: Number(draft.unitPrice || 0),
+
+
+
+      paymentType: draft.paymentType || "cash",
+
+
+
+      comment: draft.comment || "",
+
+
+
+    };
+
+
+
+  });
+
+
+
+
+
+
+
   // Категории, врачи и цена — у каждой справки свои; ограничения и
   // показания есть только у первой, водительской.
   getClientSelectedCertificateServices(selectedServices).forEach((service, index) => {
@@ -1208,58 +1896,214 @@ function buildClientServiceDetails(selectedServices = []) {
 
   return details;
 }
-
-function getClientVisitPaymentSummary(selectedServices = [], serviceDetails = {}, baseComment = "") {
-  const serviceItems = getClientServiceItemsByNames(selectedServices);
-  const firstPaymentType = serviceItems
-    .map((service) => serviceDetails[getClientServiceDetailKey(service)]?.paymentType)
-    .find(Boolean) || "cash";
-  const comments = serviceItems
-    .map((service) => {
-      const comment = serviceDetails[getClientServiceDetailKey(service)]?.comment;
-      return comment ? `${service.name}: ${comment}` : "";
-    })
-    .filter(Boolean);
-  return {
-    paymentType: firstPaymentType,
-    comment: [String(baseComment || "").trim(), ...comments].filter(Boolean).join("; "),
-  };
-}
-
-function buildClientServiceDrafts(services = [], serviceDetails = {}, clientSex = "", baseComment = "") {
-  return services.map((service) => {
-    const serviceId = getClientServiceDetailKey(service);
-    const detail = { ...(serviceDetails[serviceId] || {}) };
-    const summary = getClientVisitPaymentSummary([service.name], { [serviceId]: detail }, baseComment);
-    return {
-      serviceId,
-      serviceName: service.name,
-      detail,
-      clientSex,
-      amount: Number(detail.unitPrice ?? service.price ?? 0),
-      paymentType: summary.paymentType,
-      comment: summary.comment,
-    };
-  });
-}
-
-// Сравниваем только то, что редактирует карточка. Пустые оплата и комментарий
-// у загруженных из Excel услуг равны значениям карточки по умолчанию.
-function isSameClientServiceDetail(stored = {}, next = {}) {
-  const keys = Object.keys(next);
-  const normalize = (detail) => JSON.stringify(keys.map((key) => {
-    const value = detail?.[key];
-    if (key === "unitPrice") return Number(value || 0);
-    if (key === "paymentType") return value || "cash";
-    if (key === "comment") return value || "";
-    return value ?? null;
-  }));
-  return normalize(stored) === normalize(next);
-}
-
-// Карточка показывает все услуги дня разом, но у каждой услуги остаётся своё
-// обращение: своя строка журнала, свои врачи и свой бланк. Поэтому изменения
-// раскладываем по этим обращениям, а не сливаем все услуги в одно текущее.
+
+
+
+
+function getClientVisitPaymentSummary(selectedServices = [], serviceDetails = {}, baseComment = "") {
+
+
+
+  const serviceItems = getClientServiceItemsByNames(selectedServices);
+
+
+
+  const firstPaymentType = serviceItems
+
+
+
+    .map((service) => serviceDetails[getClientServiceDetailKey(service)]?.paymentType)
+
+
+
+    .find(Boolean) || "cash";
+
+
+
+  const comments = serviceItems
+
+
+
+    .map((service) => {
+
+
+
+      const comment = serviceDetails[getClientServiceDetailKey(service)]?.comment;
+
+
+
+      return comment ? `${service.name}: ${comment}` : "";
+
+
+
+    })
+
+
+
+    .filter(Boolean);
+
+
+
+  return {
+
+
+
+    paymentType: firstPaymentType,
+
+
+
+    comment: [String(baseComment || "").trim(), ...comments].filter(Boolean).join("; "),
+
+
+
+  };
+
+
+
+}
+
+
+
+
+
+
+
+function buildClientServiceDrafts(services = [], serviceDetails = {}, clientSex = "", baseComment = "") {
+
+
+
+  return services.map((service) => {
+
+
+
+    const serviceId = getClientServiceDetailKey(service);
+
+
+
+    const detail = { ...(serviceDetails[serviceId] || {}) };
+
+
+
+    const summary = getClientVisitPaymentSummary([service.name], { [serviceId]: detail }, baseComment);
+
+
+
+    return {
+
+
+
+      serviceId,
+
+
+
+      serviceName: service.name,
+
+
+
+      detail,
+
+
+
+      clientSex,
+
+
+
+      amount: Number(detail.unitPrice ?? service.price ?? 0),
+
+
+
+      paymentType: summary.paymentType,
+
+
+
+      comment: summary.comment,
+
+
+
+    };
+
+
+
+  });
+
+
+
+}
+
+
+
+
+
+
+
+// Сравниваем только то, что редактирует карточка. Пустые оплата и комментарий
+
+
+
+// у загруженных из Excel услуг равны значениям карточки по умолчанию.
+
+
+
+function isSameClientServiceDetail(stored = {}, next = {}) {
+
+
+
+  const keys = Object.keys(next);
+
+
+
+  const normalize = (detail) => JSON.stringify(keys.map((key) => {
+
+
+
+    const value = detail?.[key];
+
+
+
+    if (key === "unitPrice") return Number(value || 0);
+
+
+
+    if (key === "paymentType") return value || "cash";
+
+
+
+    if (key === "comment") return value || "";
+
+
+
+    return value ?? null;
+
+
+
+  }));
+
+
+
+  return normalize(stored) === normalize(next);
+
+
+
+}
+
+
+
+
+
+
+
+// Карточка показывает все услуги дня разом, но у каждой услуги остаётся своё
+
+
+
+// обращение: своя строка журнала, свои врачи и свой бланк. Поэтому изменения
+
+
+
+// раскладываем по этим обращениям, а не сливаем все услуги в одно текущее.
+
+
+
 // Комментарий окна обращения уходит в визит. Тот же текст пишем и в примечание
 // карточки: таблица показывает примечание. Пустое поле примечание не стирает.
 async function saveClientNoteFromVisitComment(client, comment) {
@@ -1277,116 +2121,443 @@ async function saveClientNoteFromVisitComment(client, comment) {
   }
 }
 
-async function saveClientServiceGroup(client, serviceGroup, { selectedServiceValues, serviceDetails, clientSex, baseComment }) {
-  const selectedServices = getClientServiceItemsByNames(selectedServiceValues);
-  const serviceById = new Map(selectedServices.map((service) => [getClientServiceDetailKey(service), service]));
-  const closedVisits = serviceGroup.filter((visit) => visit.status === "closed");
-  const openVisits = serviceGroup.filter((visit) => visit.status !== "closed");
-  const nextIdsByVisit = new Map(
-    openVisits.map((visit) => [visit, (visit.serviceIds || []).map(String).filter((id) => serviceById.has(id))]),
-  );
-  const existingIds = new Set([
-    ...closedVisits.flatMap((visit) => (visit.serviceIds || []).map(String)),
-    ...Array.from(nextIdsByVisit.values()).flat(),
-  ]);
-  const addedIds = Array.from(serviceById.keys()).filter((id) => !existingIds.has(id));
-  // Строку, с которой сняли все услуги, занимаем добавленной услугой, а не плодим пустые.
-  openVisits.forEach((visit) => {
-    if (!nextIdsByVisit.get(visit).length && addedIds.length) {
-      nextIdsByVisit.set(visit, [addedIds.shift()]);
-    }
-  });
-
-  const savedVisits = [];
-  for (const [visit, nextIds] of nextIdsByVisit) {
-    const currentIds = (visit.serviceIds || []).map(String);
-    const nextDetails = Object.fromEntries(nextIds.map((id) => [id, serviceDetails[id] || {}]));
-    const isUnchanged =
-      currentIds.length === nextIds.length &&
-      currentIds.every((id, index) => id === nextIds[index]) &&
-      nextIds.every((id) => isSameClientServiceDetail(visit.serviceDetails?.[id], nextDetails[id]));
-    if (isUnchanged) continue;
-
-    const nextNames = nextIds.map((id) => serviceById.get(id).name);
-    const summary = getClientVisitPaymentSummary(nextNames, nextDetails, baseComment);
-    Object.assign(visit, {
-      serviceNames: nextNames,
-      serviceIds: nextIds,
-      serviceDetails: nextDetails,
-      clientSex,
-      amount: window.calculateVisitAmountByIds?.(nextIds, nextDetails) ?? 0,
-      paymentType: summary.paymentType,
-      comment: summary.comment,
-    });
-    if (!(await window.syncVisitToBackend?.(visit, client))) {
-      throw new Error("Не удалось сохранить услуги обращения");
-    }
-    savedVisits.push(visit);
-  }
-
-  let createdVisits = [];
-  if (addedIds.length) {
-    const groupVisit = serviceGroup[0];
-    createdVisits = await window.createVisitsForClientByServices?.(
-      client,
-      buildClientServiceDrafts(addedIds.map((id) => serviceById.get(id)), serviceDetails, clientSex, baseComment),
-      {
-        centerId: groupVisit.centerId,
-        encounterDate: window.parseRuDateToIso?.(groupVisit.visitDate, "") || "",
-      },
-    ) || [];
-    if (createdVisits.length !== addedIds.length) {
-      throw new Error("Backend не сохранил все выбранные услуги");
-    }
-  }
-
-  return { savedVisits, createdVisits };
-}
-
-function getClientServiceIdsByNames(selectedServices = []) {
-  return selectedServices
-    .map((name) => getServerServiceByName(name))
-    .filter(Boolean)
-    .map((service) => getServiceToken(service));
-}
-
-function renderClientServiceSelector(selectedServices = []) {
-  const selectedSet = new Set(selectedServices);
-  const groups = getActiveClientServiceGroups();
-  const availableGroupIds = new Set(groups.map((group) => String(group.id)));
-  const fallbackGroupId = groups.length ? String(groups[0].id) : "";
-  const currentGroup = availableGroupIds.has(String(appState.clientServiceGroupFilter || ""))
-    ? String(appState.clientServiceGroupFilter)
-    : fallbackGroupId;
-
-  appState.clientServiceGroupFilter = currentGroup;
-
-  const visibleServices = currentGroup ? getVisibleClientServices(currentGroup) : [];
-
-  return `
-    <div class="client-services-block">
+async function saveClientServiceGroup(client, serviceGroup, { selectedServiceValues, serviceDetails, clientSex, baseComment }) {
+
+
+
+  const selectedServices = getClientServiceItemsByNames(selectedServiceValues);
+
+
+
+  const serviceById = new Map(selectedServices.map((service) => [getClientServiceDetailKey(service), service]));
+
+
+
+  const closedVisits = serviceGroup.filter((visit) => visit.status === "closed");
+
+
+
+  const openVisits = serviceGroup.filter((visit) => visit.status !== "closed");
+
+
+
+  const nextIdsByVisit = new Map(
+
+
+
+    openVisits.map((visit) => [visit, (visit.serviceIds || []).map(String).filter((id) => serviceById.has(id))]),
+
+
+
+  );
+
+
+
+  const existingIds = new Set([
+
+
+
+    ...closedVisits.flatMap((visit) => (visit.serviceIds || []).map(String)),
+
+
+
+    ...Array.from(nextIdsByVisit.values()).flat(),
+
+
+
+  ]);
+
+
+
+  const addedIds = Array.from(serviceById.keys()).filter((id) => !existingIds.has(id));
+
+
+
+  // Строку, с которой сняли все услуги, занимаем добавленной услугой, а не плодим пустые.
+
+
+
+  openVisits.forEach((visit) => {
+
+
+
+    if (!nextIdsByVisit.get(visit).length && addedIds.length) {
+
+
+
+      nextIdsByVisit.set(visit, [addedIds.shift()]);
+
+
+
+    }
+
+
+
+  });
+
+
+
+
+
+
+
+  const savedVisits = [];
+
+
+
+  for (const [visit, nextIds] of nextIdsByVisit) {
+
+
+
+    const currentIds = (visit.serviceIds || []).map(String);
+
+
+
+    const nextDetails = Object.fromEntries(nextIds.map((id) => [id, serviceDetails[id] || {}]));
+
+
+
+    const isUnchanged =
+
+
+
+      currentIds.length === nextIds.length &&
+
+
+
+      currentIds.every((id, index) => id === nextIds[index]) &&
+
+
+
+      nextIds.every((id) => isSameClientServiceDetail(visit.serviceDetails?.[id], nextDetails[id]));
+
+
+
+    if (isUnchanged) continue;
+
+
+
+
+
+
+
+    const nextNames = nextIds.map((id) => serviceById.get(id).name);
+
+
+
+    const summary = getClientVisitPaymentSummary(nextNames, nextDetails, baseComment);
+
+
+
+    Object.assign(visit, {
+
+
+
+      serviceNames: nextNames,
+
+
+
+      serviceIds: nextIds,
+
+
+
+      serviceDetails: nextDetails,
+
+
+
+      clientSex,
+
+
+
+      amount: window.calculateVisitAmountByIds?.(nextIds, nextDetails) ?? 0,
+
+
+
+      paymentType: summary.paymentType,
+
+
+
+      comment: summary.comment,
+
+
+
+    });
+
+
+
+    if (!(await window.syncVisitToBackend?.(visit, client))) {
+
+
+
+      throw new Error("Не удалось сохранить услуги обращения");
+
+
+
+    }
+
+
+
+    savedVisits.push(visit);
+
+
+
+  }
+
+
+
+
+
+
+
+  let createdVisits = [];
+
+
+
+  if (addedIds.length) {
+
+
+
+    const groupVisit = serviceGroup[0];
+
+
+
+    createdVisits = await window.createVisitsForClientByServices?.(
+
+
+
+      client,
+
+
+
+      buildClientServiceDrafts(addedIds.map((id) => serviceById.get(id)), serviceDetails, clientSex, baseComment),
+
+
+
+      {
+
+
+
+        centerId: groupVisit.centerId,
+
+
+
+        encounterDate: window.parseRuDateToIso?.(groupVisit.visitDate, "") || "",
+
+
+
+      },
+
+
+
+    ) || [];
+
+
+
+    if (createdVisits.length !== addedIds.length) {
+
+
+
+      throw new Error("Backend не сохранил все выбранные услуги");
+
+
+
+    }
+
+
+
+  }
+
+
+
+
+
+
+
+  return { savedVisits, createdVisits };
+
+
+
+}
+
+
+
+
+
+
+
+function getClientServiceIdsByNames(selectedServices = []) {
+
+
+
+  return selectedServices
+
+
+
+    .map((name) => getServerServiceByName(name))
+
+
+
+    .filter(Boolean)
+
+
+
+    .map((service) => getServiceToken(service));
+
+
+
+}
+
+
+
+
+
+
+
+function renderClientServiceSelector(selectedServices = []) {
+
+
+
+  const selectedSet = new Set(selectedServices);
+
+
+
+  const groups = getActiveClientServiceGroups();
+
+
+
+  const availableGroupIds = new Set(groups.map((group) => String(group.id)));
+
+
+
+  const fallbackGroupId = groups.length ? String(groups[0].id) : "";
+
+
+
+  const currentGroup = availableGroupIds.has(String(appState.clientServiceGroupFilter || ""))
+
+
+
+    ? String(appState.clientServiceGroupFilter)
+
+
+
+    : fallbackGroupId;
+
+
+
+
+
+
+
+  appState.clientServiceGroupFilter = currentGroup;
+
+
+
+
+
+
+
+  const visibleServices = currentGroup ? getVisibleClientServices(currentGroup) : [];
+
+
+
+
+
+
+
+  return `
+
+
+
+    <div class="client-services-block">
+
+
+
       <div class="client-services-block__title">Услуги</div>
-
-      <div class="sketch-doctors sketch-doctors--top" style="margin-bottom:12px;">
-        ${groups
-          .map(
-            (group) => `
-              <button
-                type="button"
-                class="doctor-pill ${String(currentGroup) === String(group.id) ? "active" : ""}"
-                data-client-service-group="${group.id}"
-              >
-                ${escapeHtml(group.name)}
-              </button>
-            `,
-          )
-          .join("")}
-      </div>
-
-      <div class="client-services-list">
-        ${
-          visibleServices.length
-            ? visibleServices
+
+
+
+
+      <div class="sketch-doctors sketch-doctors--top" style="margin-bottom:12px;">
+
+
+
+        ${groups
+
+
+
+          .map(
+
+
+
+            (group) => `
+
+
+
+              <button
+
+
+
+                type="button"
+
+
+
+                class="doctor-pill ${String(currentGroup) === String(group.id) ? "active" : ""}"
+
+
+
+                data-client-service-group="${group.id}"
+
+
+
+              >
+
+
+
+                ${escapeHtml(group.name)}
+
+
+
+              </button>
+
+
+
+            `,
+
+
+
+          )
+
+
+
+          .join("")}
+
+
+
+      </div>
+
+
+
+
+
+
+
+      <div class="client-services-list">
+
+
+
+        ${
+
+
+
+          visibleServices.length
+
+
+
+            ? visibleServices
+
+
+
                 .map(
                   (service) => {
                     const serviceSeries = typeof buildServiceChipLabel === "function"
@@ -1408,15 +2579,39 @@ function renderClientServiceSelector(selectedServices = []) {
                   `;
                   },
                 )
-                .join("")
+                .join("")
+
+
+
             : '<div class="muted">В этой группе услуг пока нет</div>'
-        }
-      </div>
-    </div>
-  `;
-}
-
-function bindClientServiceGroupButtons() {
+        }
+
+
+
+      </div>
+
+
+
+    </div>
+
+
+
+  `;
+
+
+
+}
+
+
+
+
+
+
+
+function bindClientServiceGroupButtons() {
+
+
+
   actionModalContent.querySelectorAll('#serviceSelectorContainer input[name="services"]').forEach((checkbox) => {
     checkbox.addEventListener("change", () => {
       const selectedNow = getClientModalSelectedServicesFromDom();
@@ -1429,25 +2624,82 @@ function bindClientServiceGroupButtons() {
       refreshClientPaymentPanel();
     });
   });
-
-  actionModalContent.querySelectorAll("[data-client-service-group]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const selectedNow = getClientModalSelectedServicesFromDom();
-
-      appState.clientServiceGroupFilter = button.dataset.clientServiceGroup;
-
-      const container = document.getElementById("serviceSelectorContainer");
-      if (container) {
-        container.outerHTML = `<div id="serviceSelectorContainer">${renderClientServiceSelector(selectedNow)}</div>`;
-      }
-
-      bindClientServiceGroupButtons();
-      refreshClientDriverPanel();
-      refreshClientPaymentPanel();
-    });
-  });
-}
-
+
+
+
+
+  actionModalContent.querySelectorAll("[data-client-service-group]").forEach((button) => {
+
+
+
+    button.addEventListener("click", () => {
+
+
+
+      const selectedNow = getClientModalSelectedServicesFromDom();
+
+
+
+
+
+
+
+      appState.clientServiceGroupFilter = button.dataset.clientServiceGroup;
+
+
+
+
+
+
+
+      const container = document.getElementById("serviceSelectorContainer");
+
+
+
+      if (container) {
+
+
+
+        container.outerHTML = `<div id="serviceSelectorContainer">${renderClientServiceSelector(selectedNow)}</div>`;
+
+
+
+      }
+
+
+
+
+
+
+
+      bindClientServiceGroupButtons();
+
+
+
+      refreshClientDriverPanel();
+
+
+
+      refreshClientPaymentPanel();
+
+
+
+    });
+
+
+
+  });
+
+
+
+}
+
+
+
+
+
+
+
 // Кнопка «ОК + договор»: одна, как была, или по кнопке на каждый центр сотрудника
 // с несколькими центрами: договор у каждого центра свой.
 function renderClientContractSubmitButtons(encounterMode = false) {
@@ -1492,22 +2744,67 @@ function openClientModal(clientId = null, options = {}) {
     ? [providedClient, cachedClient, selectedClient, ...(window.getClientPool?.() || []), ...(data.clients || [])]
         .find((client) => client && String(client.id) === String(clientId)) || null
     : null;
-  const raw = editingClient ? editingClient.fullName : appState.clientSearch.trim();
-  const parts = raw.split(/\s+/).filter(Boolean);
-  const [lastName = "", firstName = "", middleName = ""] = parts;
-  const sortedGroups = getActiveClientServiceGroups();
-  const initialAddress = parseClientAddressSuggestion(
-    editingClient?.registration ||
-    editingClient?.rawApiClient?.registration_text ||
-    editingClient?.rawApiClient?.address_text ||
-    "",
-  ) || {};
-  const initialStreet = splitClientStreetType(initialAddress.street || "");
-
+  const raw = editingClient ? editingClient.fullName : appState.clientSearch.trim();
+
+
+
+  const parts = raw.split(/\s+/).filter(Boolean);
+
+
+
+  const [lastName = "", firstName = "", middleName = ""] = parts;
+
+
+
+  const sortedGroups = getActiveClientServiceGroups();
+
+
+
+  const initialAddress = parseClientAddressSuggestion(
+
+
+
+    editingClient?.registration ||
+
+
+
+    editingClient?.rawApiClient?.registration_text ||
+
+
+
+    editingClient?.rawApiClient?.address_text ||
+
+
+
+    "",
+
+
+
+  ) || {};
+
+
+
+  const initialStreet = splitClientStreetType(initialAddress.street || "");
+
+
+
+
+
+
+
   if (!appState.clientServiceGroupFilter || !sortedGroups.some((group) => String(group.id) === String(appState.clientServiceGroupFilter))) {
-    appState.clientServiceGroupFilter = sortedGroups.length ? String(sortedGroups[0].id) : "";
-  }
-
+    appState.clientServiceGroupFilter = sortedGroups.length ? String(sortedGroups[0].id) : "";
+
+
+
+  }
+
+
+
+
+
+
+
   const initialVisit = !encounterMode && editingClient ? window.getCurrentVisitForClient?.(editingClient.id) : null;
   // Карточка, открытая со строки журнала, показывает все услуги клиента за этот
   // день в этом медцентре, хотя у каждой услуги своя строка журнала.
@@ -1594,33 +2891,78 @@ function openClientModal(clientId = null, options = {}) {
     : centerChoiceNames.filter((centerName) => (knownClientCenterIds || []).includes(getCenterIdByName(centerName)));
   const centerPickerHtml = showCenterChoice ? renderClientCenterPicker(centerChoiceNames, initialClientCenterNames) : "";
 
-  openActionModal(
+  openActionModal(
+
+
     modalTitle,
-    `
-      <form class="client-create-form" id="clientCreateForm">
-        <div class="client-create-shell">
-        <section class="client-create-section client-create-section--accent">
-          <div class="client-create-section__head">
-            <div>
-              <span class="client-create-section__eyebrow">Карточка клиента</span>
+    `
+
+
+
+      <form class="client-create-form" id="clientCreateForm">
+
+
+
+        <div class="client-create-shell">
+
+
+
+        <section class="client-create-section client-create-section--accent">
+
+
+
+          <div class="client-create-section__head">
+
+
+
+            <div>
+
+
+
+              <span class="client-create-section__eyebrow">Карточка клиента</span>
+
+
               <strong>${heroTitle}</strong>
-            </div>
+            </div>
+
+
             <span class="client-create-section__badge">${heroBadge}</span>
           </div>
         ${centerPickerHtml}
-        <div class="client-create-grid client-create-grid--names">
-          <label class="field">
+        <div class="client-create-grid client-create-grid--names">
+
+
+
+          <label class="field">
+
+
+
             <span>Фамилия</span>
             <input name="lastName" value="${escapeHtml(lastName)}" autocapitalize="words" />
-          </label>
-          <label class="field">
+          </label>
+
+
+
+          <label class="field">
+
+
+
             <span>Имя</span>
             <input name="firstName" value="${escapeHtml(firstName)}" autocapitalize="words" />
-          </label>
-          <label class="field">
+          </label>
+
+
+
+          <label class="field">
+
+
+
             <span>Отчество</span>
             <input name="middleName" value="${escapeHtml(middleName)}" autocapitalize="words" />
-          </label>
+          </label>
+
+
+
           <label class="field">
             <span>Пол</span>
             <select name="gender">
@@ -1629,13 +2971,31 @@ function openClientModal(clientId = null, options = {}) {
               <option ${defaultGender === "жен" || defaultGender === "F" ? "selected" : ""}>жен</option>
             </select>
           </label>
-        </div>
-
-        <div class="client-create-grid client-create-grid--personal">
-          <label class="field">
+        </div>
+
+
+
+
+
+
+
+        <div class="client-create-grid client-create-grid--personal">
+
+
+
+          <label class="field">
+
+
+
             <span>Дата рождения</span>
-            <input name="birthDate" data-date-mask value="${escapeHtml(editingClient?.birthDate || "")}" />
-          </label>
+            <input name="birthDate" data-date-mask value="${escapeHtml(editingClient?.birthDate || "")}" />
+
+
+
+          </label>
+
+
+
           <label class="field">
             <span>Гражданство</span>
             <input name="citizenship" maxlength="255" value="${escapeHtml(editingClient?.rawApiClient?.citizenship || editingClient?.citizenship || "")}" />
@@ -1645,171 +3005,524 @@ function openClientModal(clientId = null, options = {}) {
             <input name="arrivalCountry" maxlength="255" value="${escapeHtml(editingClient?.rawApiClient?.arrival_country || editingClient?.arrivalCountry || "")}" />
           </label>
         </div>
-
-        </section>
-
-        <section class="client-create-section">
-          <div class="client-create-section__head">
-            <div>
-              <span class="client-create-section__eyebrow">Документы и адрес</span>
-              <strong>Идентификация пациента</strong>
-            </div>
-          </div>
-        <div class="client-create-grid client-create-grid--document">
-          <label class="field">
+
+
+
+
+        </section>
+
+
+
+
+
+
+
+        <section class="client-create-section">
+
+
+
+          <div class="client-create-section__head">
+
+
+
+            <div>
+
+
+
+              <span class="client-create-section__eyebrow">Документы и адрес</span>
+
+
+              <strong>Идентификация пациента</strong>
+
+
+            </div>
+
+
+
+          </div>
+
+
+
+        <div class="client-create-grid client-create-grid--document">
+
+
+
+          <label class="field">
+
+
+
             <span>Документ</span>
-            <select name="documentType">
+            <select name="documentType">
+
+
+
               <option value="" ${resolvedInitialDocumentType ? "" : "selected"}></option>
               <option ${resolvedInitialDocumentType === "Паспорт РФ" ? "selected" : ""}>Паспорт РФ</option>
               <option ${resolvedInitialDocumentType === "Другое" ? "selected" : ""}>Другое</option>
-            </select>
-          </label>
-          <label class="field">
+            </select>
+
+
+
+          </label>
+
+
+
+          <label class="field">
+
+
+
             <span>Серия</span>
             <input name="passportSeries" value="${escapeHtml(initialDocumentSeries)}" />
-          </label>
-          <label class="field">
+          </label>
+
+
+
+          <label class="field">
+
+
+
             <span>Номер</span>
             <input name="passportNumber" value="${escapeHtml(initialDocumentNumber)}" />
-          </label>
-          <label class="field">
+          </label>
+
+
+
+          <label class="field">
+
+
+
             <span>Дата выдачи</span>
             <input name="passportDate" data-date-mask value="${escapeHtml(initialDocumentIssuedDate)}" />
-          </label>
-          <label class="field field--wide">
+          </label>
+
+
+
+          <label class="field field--wide">
+
+
+
             <span>Кем выдан</span>
             <input name="issuedBy" value="${escapeHtml(initialDocumentIssuedBy)}" list="clientIssuedBySuggestions" />
-          </label>
-        </div>
-
-        <div class="client-create-grid client-create-grid--address">
-          ${renderClientAddressDatalists()}
-          <label class="field">
+          </label>
+
+
+
+        </div>
+
+
+
+
+
+
+
+        <div class="client-create-grid client-create-grid--address">
+
+
+
+          ${renderClientAddressDatalists()}
+
+
+
+          <label class="field">
+
+
+
             <span>Страна</span>
             <input name="country" value="${escapeHtml(initialAddress.country || (!editingClient ? CLIENT_DEFAULT_COUNTRY : ""))}" />
-          </label>
-          <label class="field">
+          </label>
+
+
+
+          <label class="field">
+
+
+
             <span>Субъект РФ</span>
             <input name="subject" value="${escapeHtml(initialAddress.subject || "")}" list="clientSubjectSuggestions" />
-          </label>
-          <label class="field">
+          </label>
+
+
+
+          <label class="field">
+
+
+
             <span>Район</span>
             <input name="district" value="${escapeHtml(initialAddress.district || "")}" list="clientDistrictSuggestions" />
-          </label>
-          <label class="field">
+          </label>
+
+
+
+          <label class="field">
+
+
+
             <span>Город</span>
-            <input name="city" value="${escapeHtml(initialAddress.city || "")}" list="clientCitySuggestions" autocomplete="off" />
-          </label>
-          <label class="field">
-            <span>Тип улицы</span>
-            <select name="streetType">
-              <option value="">—</option>
-              ${CLIENT_STREET_TYPE_OPTIONS.map(([value, label]) => `<option value="${escapeHtml(value)}" ${initialStreet.type === value ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}
-            </select>
-          </label>
-          <label class="field">
-            <span>Улица</span>
-            <input name="street" value="${escapeHtml(initialStreet.name)}" list="clientStreetSuggestions" />
-          </label>
-          <label class="field">
+            <input name="city" value="${escapeHtml(initialAddress.city || "")}" list="clientCitySuggestions" autocomplete="off" />
+
+
+
+          </label>
+
+
+
+          <label class="field">
+
+
+
+            <span>Тип улицы</span>
+
+
+
+            <select name="streetType">
+
+
+
+              <option value="">—</option>
+
+
+
+              ${CLIENT_STREET_TYPE_OPTIONS.map(([value, label]) => `<option value="${escapeHtml(value)}" ${initialStreet.type === value ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}
+
+
+
+            </select>
+
+
+
+          </label>
+
+
+
+          <label class="field">
+
+
+
+            <span>Улица</span>
+
+
+
+            <input name="street" value="${escapeHtml(initialStreet.name)}" list="clientStreetSuggestions" />
+
+
+
+          </label>
+
+
+
+          <label class="field">
+
+
+
             <span>Дом</span>
-            <input name="house" value="${escapeHtml(initialAddress.house || "")}" />
-          </label>
-          <label class="field">
+            <input name="house" value="${escapeHtml(initialAddress.house || "")}" />
+
+
+
+          </label>
+
+
+
+          <label class="field">
+
+
+
             <span>Корпус</span>
-            <input name="building" value="${escapeHtml(initialAddress.building || "")}" />
-          </label>
-          <label class="field">
+            <input name="building" value="${escapeHtml(initialAddress.building || "")}" />
+
+
+
+          </label>
+
+
+
+          <label class="field">
+
+
+
             <span>Кв.</span>
-            <input name="flat" value="${escapeHtml(initialAddress.flat || "")}" />
-          </label>
-        </div>
-
-        </section>
-
-        <section class="client-create-section">
-          <div class="client-create-section__head">
-            <div>
-              <span class="client-create-section__eyebrow">Контакты и работа</span>
-              <strong>Связь и контекст пациента</strong>
-            </div>
-          </div>
-        <div class="client-create-grid client-create-grid--contacts">
-          <label class="field">
+            <input name="flat" value="${escapeHtml(initialAddress.flat || "")}" />
+
+
+
+          </label>
+
+
+
+        </div>
+
+
+
+
+
+
+
+        </section>
+
+
+
+
+
+
+
+        <section class="client-create-section">
+
+
+
+          <div class="client-create-section__head">
+
+
+
+            <div>
+
+
+
+              <span class="client-create-section__eyebrow">Контакты и работа</span>
+
+
+              <strong>Связь и контекст пациента</strong>
+
+
+            </div>
+
+
+
+          </div>
+
+
+
+        <div class="client-create-grid client-create-grid--contacts">
+
+
+
+          <label class="field">
+
+
+
             <span>Телефон</span>
             <input name="phone" value="${escapeHtml(editingClient ? editingClient.phone || "" : "+7 ")}" />
-          </label>
-          <label class="field">
-            <span>E-mail</span>
+          </label>
+
+
+
+          <label class="field">
+
+
+
+            <span>E-mail</span>
+
+
+
             <input name="email" value="${escapeHtml(initialEmail)}" />
-          </label>
-          <label class="field">
+          </label>
+
+
+
+          <label class="field">
+
+
+
             <span>СНИЛС</span>
-            <input name="snils" value="${escapeHtml(editingClient?.snils || "")}" />
-          </label>
+            <input name="snils" value="${escapeHtml(editingClient?.snils || "")}" />
+
+
+
+          </label>
+
+
+
           <label class="field">
             <span>Полис ОМС</span>
             <input name="omsPolicy" maxlength="30" value="${escapeHtml(initialOmsPolicy)}" />
           </label>
-        </div>
-
-        <div class="client-create-grid client-create-grid--contacts">
-          <label class="field">
+        </div>
+
+
+
+
+
+
+
+        <div class="client-create-grid client-create-grid--contacts">
+
+
+
+          <label class="field">
+
+
+
             <span>Агент</span>
             <input name="agent" value="${escapeHtml(editingClient?.agent || "")}" list="clientAgentSuggestions" />
-          </label>
-          <label class="field">
+          </label>
+
+
+
+          <label class="field">
+
+
+
             <span>Должность</span>
             <input name="profession" value="${escapeHtml(initialProfession)}" list="clientProfessionSuggestions" />
-          </label>
-          <label class="field">
+          </label>
+
+
+
+          <label class="field">
+
+
+
             <span>Место работы</span>
             <input name="workPlace" value="${escapeHtml(initialWorkPlace)}" list="clientWorkPlaceSuggestions" />
-          </label>
-        </div>
-
-        <label class="field">
+          </label>
+
+
+
+        </div>
+
+
+
+
+
+
+
+        <label class="field">
+
+
+
           <span>Комментарий</span>
           <textarea name="comment" rows="2">${escapeHtml(encounterMode ? "" : (editingClient?.note || ""))}</textarea>
-        </label>
-
-        </section>
-
-        <section class="client-create-section">
+        </label>
+
+
+
+
+
+
+
+        </section>
+
+
+
+
+
+
+
+        <section class="client-create-section">
+
+
+
           <div class="client-create-section__head">
-            <div>
-              <span class="client-create-section__eyebrow">Услуги и оформление</span>
-              <strong>Выбор сценария обслуживания</strong>
+            <div>
+
+
+
+              <span class="client-create-section__eyebrow">Услуги и оформление</span>
+
+
+              <strong>Выбор сценария обслуживания</strong>
+
+
             </div>
           </div>
         ${encounterMode ? '<p class="muted">Данные пациента взяты из его карточки и здесь не изменяются. Каждая выбранная услуга будет сохранена отдельной строкой обращения.</p>' : ""}
         <div id="serviceSelectorContainer">
-          ${renderClientServiceSelector(initialSelectedServices)}
-        </div>
-        <div id="clientDriverPanelContainer">
-          ${renderClientDriverClassicPanel(initialSelectedServices, initialDriverDetail, false)}
-        </div>
-        <div id="clientPaymentContainer">
-          ${renderClientPaymentRows(initialSelectedServices)}
-        </div>
-
-        </section>
-
-        <div class="client-create-actions">
-          <button type="button" class="ghost-button" id="cancelClientCreate">Отмена</button>
+          ${renderClientServiceSelector(initialSelectedServices)}
+
+
+
+        </div>
+
+
+
+        <div id="clientDriverPanelContainer">
+
+
+
+          ${renderClientDriverClassicPanel(initialSelectedServices, initialDriverDetail, false)}
+
+
+
+        </div>
+
+
+
+        <div id="clientPaymentContainer">
+
+
+
+          ${renderClientPaymentRows(initialSelectedServices)}
+
+
+
+        </div>
+
+
+
+
+
+
+
+        </section>
+
+
+
+
+
+
+
+        <div class="client-create-actions">
+
+
+
+          <button type="button" class="ghost-button" id="cancelClientCreate">Отмена</button>
+
+
           ${renderClientContractSubmitButtons(encounterMode)}
           <button type="submit" class="primary-button">${primarySubmitLabel}</button>
-        </div>
-        </div>
-      </form>
-    `,
-  );
-
-  const form = document.getElementById("clientCreateForm");
-  const cancel = document.getElementById("cancelClientCreate");
-  const contractSubmitButtons = form?.querySelectorAll('[name="clientSubmitAction"][value="contract"]') || [];
-  const defaultSubmitButton = form?.querySelector('.primary-button[type="submit"], .primary-button:not([type])');
-
+        </div>
+
+
+
+        </div>
+
+
+
+      </form>
+
+
+
+    `,
+
+
+
+  );
+
+
+
+
+
+
+
+  const form = document.getElementById("clientCreateForm");
+
+
+
+  const cancel = document.getElementById("cancelClientCreate");
+
+
+
+  const contractSubmitButtons = form?.querySelectorAll('[name="clientSubmitAction"][value="contract"]') || [];
+
+
+
+  const defaultSubmitButton = form?.querySelector('.primary-button[type="submit"], .primary-button:not([type])');
+
+
+
+
+
+
+
   if (form) {
     attachDateMask(form);
     form.querySelectorAll(".field").forEach((field) => {
@@ -1878,31 +3591,106 @@ function openClientModal(clientId = null, options = {}) {
         }
       }
     });
-  }
-
-  bindClientServiceGroupButtons();
-  bindClientDriverCategoryCheckboxes();
-  bindClientPaymentRows();
-
-  cancel?.addEventListener("click", () => {
-    actionModal.classList.add("hidden");
-  });
-
-  contractSubmitButtons.forEach((contractSubmitButton) => {
-    contractSubmitButton.addEventListener("click", () => {
-      clientModalSubmitAction = "contract";
-      clientModalContractCenterName = contractSubmitButton.dataset.contractCenter || "";
-    });
-  });
-
-  defaultSubmitButton?.addEventListener("click", () => {
-    clientModalSubmitAction = "save";
-    clientModalContractCenterName = "";
-  });
-
-  form?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const shouldOpenContract = clientModalSubmitAction === "contract" || event.submitter?.value === "contract";
+  }
+
+
+
+
+
+
+
+  bindClientServiceGroupButtons();
+
+
+
+  bindClientDriverCategoryCheckboxes();
+
+
+
+  bindClientPaymentRows();
+
+
+
+
+
+
+
+  cancel?.addEventListener("click", () => {
+
+
+
+    actionModal.classList.add("hidden");
+
+
+
+  });
+
+
+
+
+
+
+
+  contractSubmitButtons.forEach((contractSubmitButton) => {
+
+
+
+    contractSubmitButton.addEventListener("click", () => {
+
+
+
+      clientModalSubmitAction = "contract";
+
+
+
+      clientModalContractCenterName = contractSubmitButton.dataset.contractCenter || "";
+
+
+
+    });
+
+
+
+  });
+
+
+
+
+
+
+
+  defaultSubmitButton?.addEventListener("click", () => {
+
+
+
+    clientModalSubmitAction = "save";
+
+
+
+    clientModalContractCenterName = "";
+
+
+
+  });
+
+
+
+
+
+
+
+  form?.addEventListener("submit", async (event) => {
+
+
+
+    event.preventDefault();
+
+
+
+    const shouldOpenContract = clientModalSubmitAction === "contract" || event.submitter?.value === "contract";
+
+
+
     const formData = new FormData(form);
     ["lastName", "firstName", "middleName"].forEach((fieldName) => {
       formData.set(fieldName, formatClientNameInputValue(formData.get(fieldName)));
@@ -1930,16 +3718,43 @@ function openClientModal(clientId = null, options = {}) {
       return;
     }
     const encounterDateText = String(
-      editingClient?.encounterDate || editingClient?.lastVisit || formatDateTime(new Date()),
-    ).trim();
+      editingClient?.encounterDate || editingClient?.lastVisit || formatDateTime(new Date()),
+
+
+
+    ).trim();
+
+
+
     const center = getWorkspaceCenterName();
-    const fullName = [formData.get("lastName"), formData.get("firstName"), formData.get("middleName")]
-      .map((value) => String(value || "").trim())
-      .filter(Boolean)
-      .join(" ");
-    const selectedServiceValues = getClientModalSelectedServicesFromDom()
-      .map((value) => String(value).trim())
-      .filter(Boolean);
+    const fullName = [formData.get("lastName"), formData.get("firstName"), formData.get("middleName")]
+
+
+
+      .map((value) => String(value || "").trim())
+
+
+
+      .filter(Boolean)
+
+
+
+      .join(" ");
+
+
+
+    const selectedServiceValues = getClientModalSelectedServicesFromDom()
+
+
+
+      .map((value) => String(value).trim())
+
+
+
+      .filter(Boolean);
+
+
+
     const selectedServiceIds = getClientServiceIdsByNames(selectedServiceValues);
     const serviceDetails = buildClientServiceDetails(selectedServiceValues);
     const paymentSummary = getClientVisitPaymentSummary(selectedServiceValues, serviceDetails, formData.get("comment"));
@@ -1970,47 +3785,161 @@ function openClientModal(clientId = null, options = {}) {
       arrivalCountry: String(formData.get("arrivalCountry") || "").trim(),
       sex: formSex,
       gender: formSex,
-      phone: String(formData.get("phone") || "").trim(),
-      profession: String(formData.get("profession") || "").trim(),
-      workPlace: String(formData.get("workPlace") || "").trim(),
-      center: editingClient?.center || center,
-      document: [
-        String(formData.get("documentType") || "").trim(),
-        String(formData.get("passportSeries") || "").trim(),
-        String(formData.get("passportNumber") || "").trim(),
-      ]
-        .filter(Boolean)
-        .join(" "),
-      snils: String(formData.get("snils") || "").trim(),
-      agent: String(formData.get("agent") || "").trim(),
-      note:
-        String(formData.get("comment") || "").trim() ||
-        (String(formData.get("city") || "").trim() || streetValue
+      phone: String(formData.get("phone") || "").trim(),
+
+
+
+      profession: String(formData.get("profession") || "").trim(),
+
+
+
+      workPlace: String(formData.get("workPlace") || "").trim(),
+
+
+
+      center: editingClient?.center || center,
+
+
+
+      document: [
+
+
+
+        String(formData.get("documentType") || "").trim(),
+
+
+
+        String(formData.get("passportSeries") || "").trim(),
+
+
+
+        String(formData.get("passportNumber") || "").trim(),
+
+
+
+      ]
+
+
+
+        .filter(Boolean)
+
+
+
+        .join(" "),
+
+
+
+      snils: String(formData.get("snils") || "").trim(),
+
+
+
+      agent: String(formData.get("agent") || "").trim(),
+
+
+
+      note:
+
+
+
+        String(formData.get("comment") || "").trim() ||
+
+
+
+        (String(formData.get("city") || "").trim() || streetValue
+
+
+
           ? `Адрес: ${String(formData.get("city") || "").trim()}, ${streetValue}`.trim()
-          : ""),
-      encounterDate: encounterDateText,
-      lastVisit: encounterDateText,
-      services: selectedServiceValues,
+          : ""),
+
+
+
+      encounterDate: encounterDateText,
+
+
+
+      lastVisit: encounterDateText,
+
+
+
+      services: selectedServiceValues,
+
+
+
     });
-
-    try {
-      const addressText = [
-        formData.get("country"),
-        formData.get("subject"),
-        withClientDistrictWord(formData.get("district")),
-        formData.get("city"),
-        streetValue,
-        withClientAddressMarker(formData.get("house"), "д.", "house"),
-        withClientAddressMarker(formData.get("building"), "корп.", "body"),
-        withClientAddressMarker(formData.get("flat"), "кв.", "apartment"),
-      ]
-        .map((value) => String(value || "").trim())
-        .filter(Boolean)
-        .join(", ");
+
+
+
+
+    try {
+
+
+
+      const addressText = [
+
+
+
+        formData.get("country"),
+
+
+
+        formData.get("subject"),
+
+
+
+        withClientDistrictWord(formData.get("district")),
+
+
+
+        formData.get("city"),
+
+
+
+        streetValue,
+
+
+
+        withClientAddressMarker(formData.get("house"), "д.", "house"),
+
+
+
+        withClientAddressMarker(formData.get("building"), "корп.", "body"),
+
+
+
+        withClientAddressMarker(formData.get("flat"), "кв.", "apartment"),
+
+
+
+      ]
+
+
+
+        .map((value) => String(value || "").trim())
+
+
+
+        .filter(Boolean)
+
+
+
+        .join(", ");
+
+
+
       saveClientAddressSuggestion({
-        subject: formData.get("subject"),
-        district: formData.get("district"),
-        city: formData.get("city"),
+        subject: formData.get("subject"),
+
+
+
+        district: formData.get("district"),
+
+
+
+        city: formData.get("city"),
+
+
+
         street: splitClientStreetType(streetValue).name,
       });
       saveClientStreetDistrict({
@@ -2060,35 +3989,104 @@ function openClientModal(clientId = null, options = {}) {
           ...centerIdsPayload,
           last_name: String(formData.get("lastName") || "").trim() || "Без фамилии",
           first_name: String(formData.get("firstName") || "").trim() || "Без имени",
-          middle_name: String(formData.get("middleName") || "").trim() || null,
+          middle_name: String(formData.get("middleName") || "").trim() || null,
+
+
+
           birth_date: birthDateIso || "1900-01-01",
           citizenship: String(formData.get("citizenship") || "").trim() || null,
           arrival_country: String(formData.get("arrivalCountry") || "").trim() || null,
           sex: formSex,
-          phone: String(formData.get("phone") || "").trim() || null,
-          email: String(formData.get("email") || "").trim() || null,
-          document_type: String(formData.get("documentType") || "").trim() || null,
-          document_series: String(formData.get("passportSeries") || "").trim() || null,
-          document_number: String(formData.get("passportNumber") || "").trim() || null,
-          document_issued_by: String(formData.get("issuedBy") || "").trim() || null,
+          phone: String(formData.get("phone") || "").trim() || null,
+
+
+
+          email: String(formData.get("email") || "").trim() || null,
+
+
+
+          document_type: String(formData.get("documentType") || "").trim() || null,
+
+
+
+          document_series: String(formData.get("passportSeries") || "").trim() || null,
+
+
+
+          document_number: String(formData.get("passportNumber") || "").trim() || null,
+
+
+
+          document_issued_by: String(formData.get("issuedBy") || "").trim() || null,
+
+
+
           document_issued_date: passportDateIso || null,
-          snils: String(formData.get("snils") || "").trim() || null,
+          snils: String(formData.get("snils") || "").trim() || null,
+
+
+
           ...(knowsOmsPolicy || omsPolicy ? { oms_policy: omsPolicy || null } : {}),
-          address_text: addressText || null,
-          profession: String(formData.get("profession") || "").trim() || null,
-          work_place: String(formData.get("workPlace") || "").trim() || null,
-          encounter_date_text: encounterDateText || null,
-          notes: String(formData.get("comment") || "").trim() || null,
-          registration_text: addressText || null,
-          legacy_payload_json: {
-            source: "demo-client-modal",
-            services: selectedServiceValues,
-            agent: String(formData.get("agent") || "").trim() || null,
-            profession: String(formData.get("profession") || "").trim() || null,
-            work_place: String(formData.get("workPlace") || "").trim() || null,
-          },
-        }),
-      });
+          address_text: addressText || null,
+
+
+
+          profession: String(formData.get("profession") || "").trim() || null,
+
+
+
+          work_place: String(formData.get("workPlace") || "").trim() || null,
+
+
+
+          encounter_date_text: encounterDateText || null,
+
+
+
+          notes: String(formData.get("comment") || "").trim() || null,
+
+
+
+          registration_text: addressText || null,
+
+
+
+          legacy_payload_json: {
+
+
+
+            source: "demo-client-modal",
+
+
+
+            services: selectedServiceValues,
+
+
+
+            agent: String(formData.get("agent") || "").trim() || null,
+
+
+
+            profession: String(formData.get("profession") || "").trim() || null,
+
+
+
+            work_place: String(formData.get("workPlace") || "").trim() || null,
+
+
+
+          },
+
+
+
+        }),
+
+
+
+      });
+
+
+
         if (savedClient) {
           const savedMapped = window.upsertClientInMemory?.(savedClient);
           if (savedMapped) {
@@ -2125,11 +4123,20 @@ function openClientModal(clientId = null, options = {}) {
       data.clients.unshift(targetClient);
     }
 
-    appState.selectedClientId = targetClient.id;
+    appState.selectedClientId = targetClient.id;
+
+
+
     appState.clientSearch = isCreated ? "" : targetClient.fullName || fullName;
-    data.backendSearch = appState.clientSearch.trim();
+    data.backendSearch = appState.clientSearch.trim();
+
+
+
     if (!encounterMode) window.markClientChanged?.(targetClient, isCreated);
-
+
+
+
+
     let createdVisits = [];
     let currentVisit = null;
     // Группа загружена при открытии карточки. Пустая значит, что обращений у
@@ -2214,27 +4221,84 @@ function openClientModal(clientId = null, options = {}) {
     }
 
     if (!shouldSplitIntoServiceEncounters && !serviceGroup?.length && currentVisit && currentVisit.status !== "closed") {
-      const visitPatch = {
-        serviceNames: selectedServiceValues,
-        serviceIds: selectedServiceIds,
+      const visitPatch = {
+
+
+
+        serviceNames: selectedServiceValues,
+
+
+
+        serviceIds: selectedServiceIds,
+
+
+
         serviceDetails,
         clientSex: formSex,
-        amount: visitAmount ?? currentVisit.amount,
-        paymentType: paymentSummary.paymentType,
-        comment: paymentSummary.comment,
-      };
-      const syncedVisit = isCreated
-        ? Object.assign(currentVisit, visitPatch)
-        : window.updateVisit?.(currentVisit.id, visitPatch);
-      const effectiveVisit = syncedVisit || Object.assign(currentVisit, visitPatch);
-      const effectiveEncounterDate = String(effectiveVisit?.visitDate || encounterDateText || "").trim();
-      if (effectiveEncounterDate) {
-        targetClient.encounterDate = effectiveEncounterDate;
-        targetClient.lastVisit = effectiveEncounterDate;
-        if (targetClient.rawApiClient) {
-          targetClient.rawApiClient.encounter_date_text = effectiveEncounterDate;
-        }
-      }
+        amount: visitAmount ?? currentVisit.amount,
+
+
+
+        paymentType: paymentSummary.paymentType,
+
+
+
+        comment: paymentSummary.comment,
+
+
+
+      };
+
+
+
+      const syncedVisit = isCreated
+
+
+
+        ? Object.assign(currentVisit, visitPatch)
+
+
+
+        : window.updateVisit?.(currentVisit.id, visitPatch);
+
+
+
+      const effectiveVisit = syncedVisit || Object.assign(currentVisit, visitPatch);
+
+
+
+      const effectiveEncounterDate = String(effectiveVisit?.visitDate || encounterDateText || "").trim();
+
+
+
+      if (effectiveEncounterDate) {
+
+
+
+        targetClient.encounterDate = effectiveEncounterDate;
+
+
+
+        targetClient.lastVisit = effectiveEncounterDate;
+
+
+
+        if (targetClient.rawApiClient) {
+
+
+
+          targetClient.rawApiClient.encounter_date_text = effectiveEncounterDate;
+
+
+
+        }
+
+
+
+      }
+
+
+
       const backendSyncedVisit = await window.syncVisitToBackend?.(effectiveVisit, targetClient);
       if (backendSyncedVisit?.backendId) {
         effectiveVisit.backendId = backendSyncedVisit.backendId;
@@ -2247,7 +4311,10 @@ function openClientModal(clientId = null, options = {}) {
       }) || targetClient;
       window.persistDemoState?.();
     }
-
+
+
+
+
     actionModal.classList.add("hidden");
     // После сохранения оператор возвращается на чистую Главную, как по кнопке меню.
     appState.page = "dashboard";
@@ -2258,6 +4325,8 @@ function openClientModal(clientId = null, options = {}) {
       const contractCenterName = event.submitter?.dataset?.contractCenter || clientModalContractCenterName;
       await window.openDemoDocument?.("contract", {
         autoOpenFile: true,
+        // Обращения только что сохранены выше: договор не сохраняет их второй раз.
+        visitSynced: true,
         ...(contractCenterName ? { templateCenterName: contractCenterName } : {}),
       });
       window.resetDashboardClientSelection?.();
@@ -2272,7 +4341,13 @@ function openClientModal(clientId = null, options = {}) {
           : (editingClient ? `Клиент ${fullName || "клиент"} обновлен` : `Клиент ${fullName || "Новый клиент"} добавлен`),
     );
   });
-}
-
+}
+
+
+
+
+
+
+
 window.openClientModal = openClientModal;
 window.renderClientServiceSelector = renderClientServiceSelector;

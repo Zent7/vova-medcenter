@@ -10,7 +10,7 @@ router = APIRouter()
 
 
 @router.get("/health")
-def healthcheck() -> dict[str, str | bool]:
+def healthcheck() -> dict[str, str | bool | int | None]:
     with engine.connect() as connection:
         connection.execute(text("SELECT 1"))
 
@@ -22,4 +22,6 @@ def healthcheck() -> dict[str, str | bool]:
         "build_revision": settings.build_revision,
         "pdf_conversion": pdf_conversion.pdf_self_check_status,
         "pdf_conversion_excel": pdf_conversion.pdf_excel_self_check_status,
+        "pdf_engine": pdf_conversion.pdf_engine_status(),
+        "pdf_warm_conversion_ms": pdf_conversion.pdf_warm_conversion_ms,
     }

@@ -353,5 +353,19 @@ test("админ включает и выключает печать справ�
   assert.match(card, /name="pdf_driver" type="checkbox"/);
   assert.match(appSource, /\$\{renderNotificationSettingsCard\(\)\}\n\s*\$\{renderPrintSettingsCard\(\)\}/);
   assert.match(extractDeclaration("loadBackendWorkspaceData"), /loadPrintSettings\(\)/);
-  assert.match(indexSource, /app\.js\?v=20261213-pdf-certificates-v1/);
+  assert.ok(Number(indexSource.match(/app\.js\?v=(\d{8})-/)[1]) >= 20261213, "токен app.js поднят");
+});
+
+test("договор печатается, не сохраняя обращение второй раз и не дожидаясь обновления журнала", () => {
+  const clientModalSource = readFileSync(resolve(testDir, "../public/demo/client-modal.js"), "utf8");
+  // «ОК + договор»: окно клиента уже сохранило обращение.
+  assert.match(clientModalSource, /openDemoDocument\?\.\("contract", \{[\s\S]{0,200}visitSynced: true/);
+  assert.match(appSource, /prepareVisitDoctorExamsForDocuments\(client, visit, \{ visitSynced = false \} = \{\}\)/);
+  assert.match(appSource, /if \(!visitSynced\) \{/);
+  // Журнал и бланки обновляются рядом с печатью.
+  assert.match(appSource, /if \(options\.deferRefresh\) \{[\s\S]{0,200}documentItem\.workflowRefresh = refresh\.catch/);
+  const openDemo = appSource.slice(appSource.indexOf("async function openDemoDocument("), appSource.indexOf("async function openDemoDocument(") + 1200);
+  assert.match(openDemo, /deferRefresh: true/);
+  assert.match(openDemo, /options\.visitSynced \? \{ visitSynced: true \}/);
+  assert.ok(Number(indexSource.match(/client-modal\.js\?v=(\d{8})-/)[1]) >= 20261213, "токен client-modal.js поднят");
 });

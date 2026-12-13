@@ -104,26 +104,67 @@ class PdfConversionTests(unittest.TestCase):
     def test_profile_slot_is_reset_after_failed_conversion(self):
         source = self.tmp_file("d.docx")
         with mock.patch.object(pdf_conversion, "_soffice_binary", return_value="/bin/soffice"), mock.patch.object(
-            pdf_conversion, "_convert_with_profile", side_effect=pdf_conversion.PdfConversionError("сбой")
+            pdf_conversion, "_slot_worker", return_value=None
+        ), mock.patch.object(
+            pdf_conversion, "_convert_with_cli", side_effect=pdf_conversion.PdfConversionError("сбой")
         ):
-            profile = pdf_conversion._take_profile_slot()
-            profile.mkdir(parents=True, exist_ok=True)
-            pdf_conversion._profile_slots.put(profile)
+            slot = pdf_conversion._take_slot()
+            slot.profile.mkdir(parents=True, exist_ok=True)
+            pdf_conversion._slots.put(slot)
             for _ in range(pdf_conversion.PDF_CONVERSION_SLOTS):
                 with self.assertRaises(pdf_conversion.PdfConversionError):
                     pdf_conversion.convert_office_file_to_pdf_bytes(source)
-        self.assertFalse(profile.exists(), "испорченный профиль удален: следующий перевод начнет с чистого")
-        self.assertEqual(pdf_conversion._profile_slots.qsize(), pdf_conversion.PDF_CONVERSION_SLOTS)
+        self.assertFalse(slot.profile.exists(), "испорченный профиль удален: следующий перевод начнет с чистого")
+        self.assertEqual(pdf_conversion._slots.qsize(), pdf_conversion.PDF_CONVERSION_SLOTS)
 
     def test_profile_survives_successful_conversion(self):
         source = self.tmp_file("d.docx")
         with mock.patch.object(pdf_conversion, "_soffice_binary", return_value="/bin/soffice"), mock.patch.object(
-            pdf_conversion, "_convert_with_profile", return_value=b"%PDF"
-        ) as convert:
+            pdf_conversion, "_slot_worker", return_value=None
+        ), mock.patch.object(pdf_conversion, "_convert_with_cli", return_value=b"%PDF") as convert:
             for _ in range(3):
                 pdf_conversion.convert_office_file_to_pdf_bytes(source)
-        profiles = {call.args[2] for call in convert.call_args_list}
+        profiles = {call.args[4] for call in convert.call_args_list}
         self.assertLessEqual(len(profiles), pdf_conversion.PDF_CONVERSION_SLOTS, "профили слотов переиспользуются")
+
+    def test_running_worker_builds_pdf_without_cli(self):
+        source = self.tmp_file("d.docx")
+
+        class Worker:
+            calls = []
+
+            def convert(self, src, target, filter_name, timeout):
+                self.calls.append(filter_name)
+                Path(target).write_bytes(b"%PDF-worker")
+
+        worker = Worker()
+        with mock.patch.object(pdf_conversion, "_soffice_binary", return_value="/bin/soffice"), mock.patch.object(
+            pdf_conversion, "_slot_worker", return_value=worker
+        ), mock.patch.object(pdf_conversion, "_convert_with_cli") as cli:
+            content = pdf_conversion.convert_office_file_to_pdf_bytes(source)
+        self.assertEqual(content, b"%PDF-worker")
+        self.assertEqual(worker.calls, ["writer_pdf_Export"])
+        cli.assert_not_called()
+
+    def test_failed_worker_is_stopped_and_cli_builds_pdf(self):
+        source = self.tmp_file("d.docx")
+
+        class Worker:
+            def convert(self, *args):
+                raise pdf_conversion.OfficeWorkerError("завис")
+
+        with mock.patch.object(pdf_conversion, "_soffice_binary", return_value="/bin/soffice"), mock.patch.object(
+            pdf_conversion, "_slot_worker", return_value=Worker()
+        ), mock.patch.object(pdf_conversion, "_stop_slot_worker") as stop, mock.patch.object(
+            pdf_conversion, "_convert_with_cli", return_value=b"%PDF-cli"
+        ):
+            content = pdf_conversion.convert_office_file_to_pdf_bytes(source)
+        self.assertEqual(content, b"%PDF-cli", "договор все равно печатается — прежним способом")
+        stop.assert_called_once()
+
+    def test_worker_is_off_without_system_python(self):
+        with mock.patch.dict("os.environ", {"OFFICE_WORKER_PYTHON": "off"}):
+            self.assertIsNone(pdf_conversion._office_worker_python())
 
     def tmp_file(self, name):
         folder = Path(tempfile.mkdtemp())

@@ -6167,9 +6167,12 @@ async function ensureRequiredDoctorExamsForVisit(client, visit, { syncToBackend 
   return createdOrExisting;
 }
 
-async function prepareVisitDoctorExamsForDocuments(client, visit) {
+async function prepareVisitDoctorExamsForDocuments(client, visit, { visitSynced = false } = {}) {
   if (!client || !visit) return [];
-  await syncVisitToBackend(visit, client, { syncRequiredDoctorExams: false });
+  // Договор сохраняет обращение сам перед печатью: второй раз те же запросы не шлем.
+  if (!visitSynced) {
+    await syncVisitToBackend(visit, client, { syncRequiredDoctorExams: false });
+  }
   const suppressedRoles = getSuppressedDoctorRoleCodesForVisit(visit);
   const exams = (Array.isArray(data.doctorExams) ? data.doctorExams : []).filter(
     (exam) =>
@@ -11511,7 +11514,7 @@ async function createDocumentForVisit(type, client, visit, options = {}) {
     await loadDocumentTemplatesFromBackend();
   }
 
-  await prepareVisitDoctorExamsForDocuments(client, visit);
+  await prepareVisitDoctorExamsForDocuments(client, visit, { visitSynced: Boolean(options.visitSynced) });
 
   const template = pickDocumentTemplate(type, visit, client);
   if (!template) {
@@ -11542,7 +11545,16 @@ async function createDocumentForVisit(type, client, visit, options = {}) {
   });
 
   const documentItem = registerGeneratedDocument(result, type, client, visit);
-  await refreshDocumentWorkflowState(clientId, visit.backendId || null);
+  const refresh = refreshDocumentWorkflowState(clientId, visit.backendId || null);
+  if (options.deferRefresh) {
+    // Печать не ждет, пока перечитаются журнал, бланки и главная: документ открывается
+    // сразу, а обновление идет рядом. Ждет его вызвавший, уже после печати.
+    documentItem.workflowRefresh = refresh.catch((error) => {
+      console.warn("Не удалось обновить данные после печати", error);
+    });
+    return documentItem;
+  }
+  await refresh;
   return documentItem;
 }
 
@@ -11553,8 +11565,12 @@ async function printDocumentForVisit(type, client, visit, options = {}) {
   if (xlsPrintVariant && !printOptions.printVariant) {
     printOptions.printVariant = xlsPrintVariant;
   }
-  const documentItem = await createDocumentForVisit(type, client, visit, { ...printOptions, print: true });
-  documentItem.printOutcome = await printGeneratedDocumentDirectly(documentItem, { targetWindow: options.targetWindow });
+  const documentItem = await createDocumentForVisit(type, client, visit, { ...printOptions, print: true, deferRefresh: true });
+  try {
+    documentItem.printOutcome = await printGeneratedDocumentDirectly(documentItem, { targetWindow: options.targetWindow });
+  } finally {
+    await documentItem.workflowRefresh;
+  }
   return documentItem;
 }
 
@@ -13442,10 +13458,13 @@ async function openDemoDocument(typeOrId, options = {}) {
   let documentItem = existingDocument;
 
   try {
-    documentItem = documentItem || await createDemoDocument(
-      typeOrId,
-      options.templateCenterName ? { templateCenterName: options.templateCenterName } : {},
-    );
+    documentItem = documentItem || await createDemoDocument(typeOrId, {
+      ...(options.templateCenterName ? { templateCenterName: options.templateCenterName } : {}),
+      // Окно клиента сохранило обращение перед «ОК + договор»: второй раз не сохраняем.
+      ...(options.visitSynced ? { visitSynced: true } : {}),
+      // Журнал и бланки перечитываются рядом, документ открывается, не дожидаясь их.
+      deferRefresh: true,
+    });
   } catch (error) {
     showToast(error.message || "Не удалось сформировать документ");
     return;
@@ -14414,6 +14433,8 @@ async function printContractForCurrentVisit({ rerender = true, centerName = "" }
 
     const documentItem = await printDocumentForVisit("contract", client, visit, {
       targetWindow,
+      // prepareContractPrintContext только что сохранил обращение.
+      visitSynced: true,
       ...(centerName ? { templateCenterName: centerName } : {}),
     });
     if (documentItem?.printOutcome === "opened") {

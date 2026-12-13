@@ -17,6 +17,7 @@ RUN apt-get update \
         unixodbc \
         libreoffice-writer-nogui \
         libreoffice-calc-nogui \
+        python3-uno \
         fonts-liberation \
         fonts-dejavu-core \
         fonts-crosextra-carlito \
