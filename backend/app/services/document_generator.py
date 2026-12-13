@@ -9,6 +9,7 @@ import struct
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+from functools import lru_cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from xml.sax.saxutils import escape as escape_xml_text
 from xml.etree.ElementTree import ParseError
@@ -666,6 +667,29 @@ def _token_key_pattern(key: str) -> str:
     return r"\s*\.\s*".join(re.escape(part) for part in key.split("."))
 
 
+@lru_cache(maxsize=4096)
+def _token_patterns(key: str) -> tuple[re.Pattern[str], re.Pattern[str], str]:
+    """Скомпилированные шаблоны токена: [|Key|], [Key] и кусок, без которого токена в тексте нет.
+
+    Ключей контекста сотни, абзацев с токенами десятки: re.sub со строкой шаблона компилировал
+    их заново на каждом абзаце (кэш модуля re вмещает 512), и договор собирался около секунды.
+    """
+    key_pattern = _token_key_pattern(key)
+    return (
+        re.compile(rf"\[\s*\|\s*{key_pattern}\s*\|\s*\]"),
+        re.compile(rf"\[\s*{key_pattern}\s*\]"),
+        key.split(".", 1)[0],
+    )
+
+
+def _substitute_token(text: str, key: str, replacement) -> str:
+    piped, plain, required = _token_patterns(key)
+    if required not in text:
+        return text
+    text = piped.sub(replacement, text)
+    return plain.sub(replacement, text)
+
+
 def _context_token_variants(context: dict[str, str]) -> list[tuple[str, str]]:
     variants: list[tuple[str, str]] = []
     seen: set[str] = set()
@@ -692,16 +716,10 @@ def _has_context_bookmarks(xml_text: str, context: dict[str, str]) -> bool:
 
 def _replace_text_tokens(xml_text: str, context: dict[str, str], *, xml_escape: bool = False) -> str:
     for key, value in _context_token_variants(context):
-        key_pattern = _token_key_pattern(key)
-        patterns = [
-            rf"\[\s*\|\s*{key_pattern}\s*\|\s*\]",
-            rf"\[\s*{key_pattern}\s*\]",
-        ]
         # Значение вставляется прямо в разметку Word: & и < в нём ломали бы документ,
         # а обратный слэш строка замены прочитала бы как ссылку на группу.
         replacement = (lambda _match, text=escape_xml_text(value): text) if xml_escape else value
-        for pattern in patterns:
-            xml_text = re.sub(pattern, replacement, xml_text)
+        xml_text = _substitute_token(xml_text, key, replacement)
     return xml_text
 
 
@@ -817,9 +835,7 @@ def _replace_text_node_tokens(tree: ET.ElementTree, context: dict[str, str]) -> 
         if "[" not in text:
             continue
         for key, value in variants:
-            key_pattern = _token_key_pattern(key)
-            text = re.sub(rf"\[\s*\|\s*{key_pattern}\s*\|\s*\]", lambda _match, value=value: value, text)
-            text = re.sub(rf"\[\s*{key_pattern}\s*\]", lambda _match, value=value: value, text)
+            text = _substitute_token(text, key, lambda _match, value=value: value)
         text_node.text = text
     return tree
 
@@ -835,9 +851,7 @@ def _replace_paragraph_tokens(tree: ET.ElementTree, context: dict[str, str]) -> 
             continue
         replaced = text
         for key, value in variants:
-            key_pattern = _token_key_pattern(key)
-            replaced = re.sub(rf"\[\s*\|\s*{key_pattern}\s*\|\s*\]", lambda _match, value=value: value, replaced)
-            replaced = re.sub(rf"\[\s*{key_pattern}\s*\]", lambda _match, value=value: value, replaced)
+            replaced = _substitute_token(replaced, key, lambda _match, value=value: value)
         if replaced == text:
             continue
         text_nodes[0].text = replaced
