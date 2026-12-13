@@ -26,7 +26,7 @@ function functionBody(name) {
 }
 
 test("блок ntfy стоит на странице сотрудников рядом с учетными записями", () => {
-  assert.match(appSource, /<\/section>\n\s*\$\{renderNotificationSettingsCard\(\)\}\n\s*<\/div>/);
+  assert.match(appSource, /<\/section>\n\s*\$\{renderNotificationSettingsCard\(\)\}\n(\s*\$\{renderPrintSettingsCard\(\)\}\n)?\s*<\/div>/);
   const loader = functionBody("loadStaffWorkspace");
   assert.match(loader, /await loadNotificationSettings\(\);/);
 });
@@ -60,5 +60,7 @@ test("придуманный топик длинный и случайный", (
 
 test("выход сбрасывает настройки уведомлений, кэш app.js поднят", () => {
   assert.match(functionBody("signOutDemoStaff"), /data\.notificationSettings = null;/);
-  assert.match(indexSource, /app\.js\?v=20261212-staff-delete-v1/);
+  // Токен не ниже поднятого под настройки ntfy: следующие правки app.js поднимают его дальше.
+  const token = indexSource.match(/app\.js\?v=(\d{8})-/)?.[1];
+  assert.ok(token && token >= "20261212", `токен кэша app.js: ${token}`);
 });

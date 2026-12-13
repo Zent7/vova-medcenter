@@ -1,6 +1,7 @@
-"""Договор печатается из браузера через PDF: Word на части ПК не открывается по ссылке."""
+"""Договор (и на пробу справки ГИМС и водительская) печатается из браузера через PDF."""
 
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -31,7 +32,7 @@ class ContractPdfRouteTests(unittest.TestCase):
         contracts.mkdir()
         docx = contracts / "Договор_Иванов.docx"
         docx.write_bytes(b"docx")
-        with mock.patch.object(documents, "convert_docx_to_pdf_bytes", return_value=b"%PDF-1.7 test") as convert:
+        with mock.patch.object(documents, "convert_office_file_to_pdf_bytes", return_value=b"%PDF-1.7 test") as convert:
             response = documents.download_generated_file_as_pdf(docx.name, None)
         convert.assert_called_once_with(docx.resolve())
         self.assertEqual(response.media_type, "application/pdf")
@@ -40,10 +41,18 @@ class ContractPdfRouteTests(unittest.TestCase):
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(sorted(path.name for path in self.tmp.rglob("*")), ["contracts", docx.name])
 
-    def test_pdf_route_refuses_excel_and_missing_files(self):
-        (self.tmp / "blank.xls").write_bytes(b"xls")
+    def test_pdf_route_converts_excel_certificates(self):
+        xls = self.tmp / "ГИМС (судна)_3.xls"
+        xls.write_bytes(b"xls")
+        with mock.patch.object(documents, "convert_office_file_to_pdf_bytes", return_value=b"%PDF-1.7 xls") as convert:
+            response = documents.download_generated_file_as_pdf(xls.name, None)
+        convert.assert_called_once_with(xls.resolve())
+        self.assertEqual(response.body, b"%PDF-1.7 xls")
+
+    def test_pdf_route_refuses_xml_and_missing_files(self):
+        (self.tmp / "miac.xml").write_bytes(b"<xml/>")
         with self.assertRaises(HTTPException) as caught:
-            documents.download_generated_file_as_pdf("blank.xls", None)
+            documents.download_generated_file_as_pdf("miac.xml", None)
         self.assertEqual(caught.exception.status_code, 400)
         with self.assertRaises(HTTPException) as caught:
             documents.download_generated_file_as_pdf("нет.docx", None)
@@ -52,7 +61,7 @@ class ContractPdfRouteTests(unittest.TestCase):
     def test_conversion_error_is_503_with_reason(self):
         (self.tmp / "d.docx").write_bytes(b"docx")
         with mock.patch.object(
-            documents, "convert_docx_to_pdf_bytes", side_effect=pdf_conversion.PdfConversionError("нет LibreOffice")
+            documents, "convert_office_file_to_pdf_bytes", side_effect=pdf_conversion.PdfConversionError("нет LibreOffice")
         ):
             with self.assertRaises(HTTPException) as caught:
                 documents.download_generated_file_as_pdf("d.docx", None)
@@ -64,13 +73,64 @@ class PdfConversionTests(unittest.TestCase):
     def test_missing_libreoffice_gives_readable_error(self):
         with mock.patch.object(pdf_conversion, "_soffice_binary", return_value=None):
             with self.assertRaises(pdf_conversion.PdfConversionError):
-                pdf_conversion.convert_docx_to_pdf_bytes(CONTRACT_TEMPLATE)
+                pdf_conversion.convert_office_file_to_pdf_bytes(CONTRACT_TEMPLATE)
 
     @unittest.skipUnless(pdf_conversion._soffice_binary(), "LibreOffice не установлен")
     def test_contract_template_converts_to_pdf(self):
-        content = pdf_conversion.convert_docx_to_pdf_bytes(CONTRACT_TEMPLATE)
+        content = pdf_conversion.convert_office_file_to_pdf_bytes(CONTRACT_TEMPLATE)
         self.assertTrue(content.startswith(b"%PDF"))
         self.assertGreater(len(content), 10_000)
+
+    @unittest.skipUnless(pdf_conversion._soffice_binary(), "LibreOffice не установлен")
+    def test_gims_and_driver_blanks_convert_to_landscape_a4(self):
+        from app.services.document_generator import _use_customer_xls_fonts
+
+        templates = REPO_ROOT / "assets" / "templates" / "Centers" / "center-b"
+        for name in ("ГИМС (судна).xls", "водительская лицевая.xls", "водительская обратн ст.xls"):
+            with self.subTest(name=name):
+                # Шрифты книги — как у сформированной справки (Arial Cyr 10), иначе метки шаблона шире.
+                blank = Path(self.tmp_file(name).parent) / name
+                shutil.copyfile(templates / name, blank)
+                _use_customer_xls_fonts(blank)
+                content = pdf_conversion.convert_office_file_to_pdf_bytes(blank)
+                self.assertTrue(content.startswith(b"%PDF"))
+                # Обе половины бланка — на листе A4 альбомом, как печатает Excel.
+                width, height = (float(value) for value in re.search(rb"/MediaBox\s*\[0 0 ([\d.]+) ([\d.]+)\]", content).groups())
+                self.assertAlmostEqual(width, 841.9, delta=1)
+                self.assertAlmostEqual(height, 595.3, delta=1)
+                if name.startswith("ГИМС"):
+                    self.assertEqual(re.findall(rb"/Type\s*/Pages\b.*?/Count\s+(\d+)", content, re.S), [b"1"])
+
+    def test_profile_slot_is_reset_after_failed_conversion(self):
+        source = self.tmp_file("d.docx")
+        with mock.patch.object(pdf_conversion, "_soffice_binary", return_value="/bin/soffice"), mock.patch.object(
+            pdf_conversion, "_convert_with_profile", side_effect=pdf_conversion.PdfConversionError("сбой")
+        ):
+            profile = pdf_conversion._take_profile_slot()
+            profile.mkdir(parents=True, exist_ok=True)
+            pdf_conversion._profile_slots.put(profile)
+            for _ in range(pdf_conversion.PDF_CONVERSION_SLOTS):
+                with self.assertRaises(pdf_conversion.PdfConversionError):
+                    pdf_conversion.convert_office_file_to_pdf_bytes(source)
+        self.assertFalse(profile.exists(), "испорченный профиль удален: следующий перевод начнет с чистого")
+        self.assertEqual(pdf_conversion._profile_slots.qsize(), pdf_conversion.PDF_CONVERSION_SLOTS)
+
+    def test_profile_survives_successful_conversion(self):
+        source = self.tmp_file("d.docx")
+        with mock.patch.object(pdf_conversion, "_soffice_binary", return_value="/bin/soffice"), mock.patch.object(
+            pdf_conversion, "_convert_with_profile", return_value=b"%PDF"
+        ) as convert:
+            for _ in range(3):
+                pdf_conversion.convert_office_file_to_pdf_bytes(source)
+        profiles = {call.args[2] for call in convert.call_args_list}
+        self.assertLessEqual(len(profiles), pdf_conversion.PDF_CONVERSION_SLOTS, "профили слотов переиспользуются")
+
+    def tmp_file(self, name):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        path = folder / name
+        path.write_bytes(b"x")
+        return path
 
 
 class PdfSelfCheckTests(unittest.TestCase):
@@ -85,6 +145,13 @@ class PdfSelfCheckTests(unittest.TestCase):
 
     def test_self_check_template_is_the_bundled_contract(self):
         self.assertTrue(pdf_conversion._SELF_CHECK_TEMPLATE.is_file())
+        self.assertTrue(pdf_conversion._EXCEL_SELF_CHECK_TEMPLATE.is_file())
+
+    def test_excel_self_check_reports_reason_for_health(self):
+        with mock.patch.object(pdf_conversion, "_soffice_binary", return_value=None):
+            status = pdf_conversion.run_excel_pdf_self_check()
+        self.assertTrue(status.startswith("error: На сервере не установлен LibreOffice"))
+        pdf_conversion.pdf_excel_self_check_status = "not_checked"
 
     def test_health_shows_pdf_status(self):
         from app.api.v1.routes import health
@@ -93,7 +160,9 @@ class PdfSelfCheckTests(unittest.TestCase):
         with mock.patch.object(health, "engine") as engine:
             engine.dialect.name = "postgresql"
             engine.url.render_as_string.return_value = "postgresql://***"
-            self.assertEqual(health.healthcheck()["pdf_conversion"], "ok")
+            result = health.healthcheck()
+        self.assertEqual(result["pdf_conversion"], "ok")
+        self.assertIn("pdf_conversion_excel", result)
 
 
 if __name__ == "__main__":

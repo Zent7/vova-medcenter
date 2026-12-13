@@ -30,10 +30,30 @@ function extractDeclaration(name) {
   assert.fail(`Не удалось вырезать объявление ${name}`);
 }
 
+// Константа app.js целиком, как она объявлена: const NAME = ...;
+function extractConst(name) {
+  const start = appSource.indexOf(`const ${name} = `);
+  assert.ok(start >= 0, `Не найдена константа ${name}`);
+  const end = appSource.indexOf(";\n", start);
+  return appSource.slice(start, end + 1);
+}
+
+const PDF_HELPERS = [
+  "isExcelDocumentFile",
+  "getPdfCertificateSettingKey",
+  "isPdfCertificateDocument",
+  "getPdfPrintHint",
+  "describePdfFallback",
+  "loadPrintSettings",
+  "refreshPrintSettingsForDocument",
+];
+const PDF_CONSTS = ["PDF_CERTIFICATE_FILE_PREFIXES", "PDF_BLANK_PRINT_HINT"].map(extractConst).join("\n");
+
 const DECLARATIONS = [
   "escapeHtml",
   "isWordDocumentFile",
   "isContractDocument",
+  ...PDF_HELPERS,
   "buildGeneratedDocumentPdfUrl",
   "shouldPrintDocumentAsPdf",
   "renderPdfPrintWindow",
@@ -75,10 +95,12 @@ function makePrintWindow() {
   };
 }
 
-function load({ fetchObjectUrl, openViaTicket }) {
+function load({ fetchObjectUrl, openViaTicket, printSettings = { pdf_gims: false, pdf_driver: false } }) {
   const timers = [];
   const revoked = [];
   const toasts = [];
+  const settingsRequests = [];
+  const data = { printSettings: null };
   const fakeWindow = {
     setTimeout(callback, delay) {
       timers.push({ callback, delay });
@@ -96,8 +118,11 @@ function load({ fetchObjectUrl, openViaTicket }) {
     "openDocumentFileUrl",
     "showToast",
     "humanizeApiError",
+    "data",
+    "apiRequest",
     `const API_BASE_URL = "https://site/api/v1";
 const PDF_PRINT_WINDOW_URL_TTL_MS = 1800000;
+${PDF_CONSTS}
 ${DECLARATIONS.map(extractDeclaration).join("\n\n")}
 return { shouldPrintDocumentAsPdf, openGeneratedDocumentDirectly, buildGeneratedDocumentPdfUrl };`,
   )(
@@ -108,8 +133,13 @@ return { shouldPrintDocumentAsPdf, openGeneratedDocumentDirectly, buildGenerated
     openViaTicket,
     (message) => toasts.push(message),
     (error, fallback) => error?.message || fallback,
+    data,
+    async (path) => {
+      settingsRequests.push(path);
+      return { ...printSettings };
+    },
   );
-  return { api, timers, revoked, toasts };
+  return { api, timers, revoked, toasts, data, settingsRequests };
 }
 
 const contract = { title: "Договор на оказание платных медицинских услуг", fileName: "Договор_шаблон_2_7.docx" };
@@ -192,7 +222,8 @@ function loadOpenDemoDocument(documentItem) {
     "openGeneratedDocumentInBrowser",
     "openActionModal",
     "document",
-    `${["isWordDocumentFile", "isContractDocument", "shouldPrintDocumentAsPdf", "escapeHtml"].map(extractDeclaration).join("\n")}
+    `${PDF_CONSTS}
+${["isWordDocumentFile", "isContractDocument", "shouldPrintDocumentAsPdf", "escapeHtml", ...PDF_HELPERS].map(extractDeclaration).join("\n")}
 ${extractDeclaration("openDemoDocument")}
 return openDemoDocument;`,
   )(
@@ -234,4 +265,93 @@ test("без окна документа PDF показывается повер
   const source = extractDeclaration("openGeneratedDocumentPdfForPrint");
   assert.match(source, /openPdfPrintOverlay\(/);
   assert.doesNotMatch(source, /window\.open\(/);
+});
+
+// Справки ГИМС и водительская печатаются через PDF на пробу, по переключателю админа.
+const gims = { title: "гимс", fileName: "ГИМС (судна)_3_20261213_121641_556566.xls" };
+const driverFront = { title: "ВУ (водительская) лицевая", fileName: "водительская лицевая_3_20261213_121641_556566.xls" };
+const driverBack = { title: "ВУ (водительская) оборотная", fileName: "водительская обратн ст_3_20261213_121641_869956.xls" };
+const tractor = { title: "071у лицевая", fileName: "трактор лиц ст_3_20261213_121641_1.xls" };
+
+test("ГИМС и водительская идут через PDF только по своему переключателю", () => {
+  const { api, data } = load({ fetchObjectUrl: async () => "", openViaTicket: () => true });
+  for (const item of [gims, driverFront, driverBack, tractor]) {
+    assert.equal(api.shouldPrintDocumentAsPdf(item), false, `${item.fileName}: настройки не загружены — как раньше`);
+  }
+  data.printSettings = { pdf_gims: true, pdf_driver: false };
+  assert.equal(api.shouldPrintDocumentAsPdf(gims), true);
+  assert.equal(api.shouldPrintDocumentAsPdf(driverFront), false);
+  data.printSettings = { pdf_gims: false, pdf_driver: true };
+  assert.equal(api.shouldPrintDocumentAsPdf(gims), false);
+  assert.equal(api.shouldPrintDocumentAsPdf(driverFront), true);
+  assert.equal(api.shouldPrintDocumentAsPdf(driverBack), true);
+  assert.equal(api.shouldPrintDocumentAsPdf(tractor), false, "тракторная справка не в пробе");
+  assert.equal(api.shouldPrintDocumentAsPdf({ title: "ГИМС XML", fileName: "ГИМС (судна)_1.xml" }), false);
+});
+
+test("перед печатью справки берутся свежие настройки, и PDF печатается с подсказкой про масштаб", async () => {
+  const fetched = [];
+  let excelOpened = false;
+  const { api, timers, settingsRequests } = load({
+    fetchObjectUrl: async (url) => {
+      fetched.push(url);
+      return "blob:https://site/pdf-2";
+    },
+    openViaTicket: () => {
+      excelOpened = true;
+      return true;
+    },
+    printSettings: { pdf_gims: true, pdf_driver: false },
+  });
+  const printWindow = makePrintWindow();
+  printWindow.document.owner = printWindow;
+  assert.equal(await api.openGeneratedDocumentDirectly(gims, { targetWindow: printWindow }), true);
+  assert.deepEqual(settingsRequests, ["/print-settings"]);
+  assert.equal(excelOpened, false);
+  assert.match(fetched[0], /\/documents\/generated\/.+\.xls\/pdf$/);
+  assert.match(printWindow.html, /По умолчанию/);
+  printWindow.frame.listeners.load();
+  timers.find((timer) => timer.delay === 300).callback();
+  assert.equal(printWindow.frame.contentWindow.printed, 1);
+});
+
+test("выключенная справка печатается, как раньше", async () => {
+  let excelOpened = false;
+  const { api, settingsRequests } = load({
+    fetchObjectUrl: async () => assert.fail("PDF не нужен"),
+    openViaTicket: () => {
+      excelOpened = true;
+      return true;
+    },
+    printSettings: { pdf_gims: false, pdf_driver: false },
+  });
+  assert.equal(await api.openGeneratedDocumentDirectly(driverFront, {}), true);
+  assert.equal(excelOpened, true);
+  assert.deepEqual(settingsRequests, ["/print-settings"]);
+});
+
+test("если PDF справки не собрался, справка открывается, как раньше, с причиной", async () => {
+  let excelOpened = false;
+  const { api, toasts } = load({
+    fetchObjectUrl: async () => {
+      throw new Error("LibreOffice не успел собрать PDF");
+    },
+    openViaTicket: () => {
+      excelOpened = true;
+      return true;
+    },
+    printSettings: { pdf_gims: true, pdf_driver: true },
+  });
+  assert.equal(await api.openGeneratedDocumentDirectly(gims, {}), true);
+  assert.equal(excelOpened, true);
+  assert.match(toasts[0], /PDF справки не открылся: LibreOffice не успел собрать PDF\. Открываем справку, как раньше\./);
+});
+
+test("админ включает и выключает печать справок через PDF в «Сотрудниках»", () => {
+  const card = extractDeclaration("renderPrintSettingsCard");
+  assert.match(card, /name="pdf_gims" type="checkbox"/);
+  assert.match(card, /name="pdf_driver" type="checkbox"/);
+  assert.match(appSource, /\$\{renderNotificationSettingsCard\(\)\}\n\s*\$\{renderPrintSettingsCard\(\)\}/);
+  assert.match(extractDeclaration("loadBackendWorkspaceData"), /loadPrintSettings\(\)/);
+  assert.match(indexSource, /app\.js\?v=20261213-pdf-certificates-v1/);
 });

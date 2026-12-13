@@ -19,6 +19,7 @@ from app.api.v1.routes.health import router as health_router
 from app.api.v1.routes.imports import router as imports_router
 from app.api.v1.routes.medical_records import router as medical_records_router
 from app.api.v1.routes.notification_settings import router as notification_settings_router
+from app.api.v1.routes.print_settings import router as print_settings_router
 from app.api.v1.routes.patient_consents import router as patient_consents_router
 from app.api.v1.routes.payments import router as payments_router
 from app.api.v1.routes.print_agents import router as print_agents_router
@@ -42,6 +43,7 @@ protected_router.include_router(staff_router, prefix="/staff", tags=["staff"])
 protected_router.include_router(
     notification_settings_router, prefix="/notification-settings", tags=["notification-settings"]
 )
+protected_router.include_router(print_settings_router, prefix="/print-settings", tags=["print-settings"])
 protected_router.include_router(work_schedule_router, prefix="/work-schedule", tags=["work-schedule"])
 protected_router.include_router(work_status_router, prefix="/work-status", tags=["work-status"])
 protected_router.include_router(dashboard_router, prefix="/dashboard", tags=["dashboard"])

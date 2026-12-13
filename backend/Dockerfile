@@ -9,16 +9,21 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     BUILD_REVISION="${BUILD_REVISION}"
 
-# LibreOffice Writer собирает PDF договора для печати из браузера (app/services/pdf_conversion.py).
-# Liberation — шрифты с размерами Times New Roman и Arial, иначе договор переносится по-другому.
+# LibreOffice собирает PDF для печати из браузера (app/services/pdf_conversion.py): Writer — договор,
+# Calc — справки ГИМС и водительская. Liberation — шрифты с размерами Times New Roman и Arial, иначе
+# договор переносится по-другому; Carlito — с размерами Calibri.
 RUN apt-get update \
     && apt-get install --no-install-recommends -y \
         unixodbc \
         libreoffice-writer-nogui \
+        libreoffice-calc-nogui \
         fonts-liberation \
         fonts-dejavu-core \
         fonts-crosextra-carlito \
     && rm -rf /var/lib/apt/lists/*
+
+# «Arial Cyr» бланков старой программы печатается как Arial (Liberation Sans), а не случайным шрифтом.
+COPY backend/fontconfig/60-customer-cyr-fonts.conf /etc/fonts/conf.d/60-customer-cyr-fonts.conf
 
 WORKDIR /app
 

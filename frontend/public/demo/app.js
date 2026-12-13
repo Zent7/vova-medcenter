@@ -198,6 +198,8 @@ const data = {
   editingStaffEmailId: null,
   notificationSettings: null,
   notificationSettingsError: "",
+  printSettings: null,
+  printSettingsError: "",
   lastCreatedStaffUser: null,
   reportSummary: null,
   reportLoading: false,
@@ -3525,6 +3527,7 @@ function signOutDemoStaff({ message = "Вы вышли из программы" 
   resetAuditJournal();
   resetPrintAgents();
   data.notificationSettings = null;
+  data.printSettings = null;
   data.notificationSettingsError = "";
   appState.page = "start";
   appState.doctorExamModal = {
@@ -3574,6 +3577,8 @@ async function loadStaffWorkspace() {
     renderApp();
   }
   await loadNotificationSettings();
+  await loadPrintSettings();
+  renderApp();
 }
 
 // Уведомления админам в ntfy: куда слать, задает админ в «Сотрудниках». Ошибка загрузки
@@ -3670,6 +3675,40 @@ function renderNotificationSettingsCard() {
           <button class="primary-button" type="submit">Сохранить</button>
           <button class="ghost-button" type="button" id="notificationTopicGenerate">Придумать топик</button>
           <button class="ghost-button" type="button" id="notificationTestSend" title="Отправить тестовое уведомление по сохраненным настройкам" ${settings && settings.source !== "off" ? "" : "disabled"}>Проверить</button>
+        </div>
+      </form>
+    </section>
+  `;
+}
+
+// «Печать через PDF»: справки ГИМС и водительская на пробу. Выключить — справка снова
+// печатается, как раньше (печатным агентом или в Excel), без новой версии программы.
+function renderPrintSettingsCard() {
+  const settings = data.printSettings;
+  const checked = (key) => (settings?.[key] ? "checked" : "");
+  return `
+    <section class="mini-card" id="printSettingsCard">
+      <h3>Печать через PDF</h3>
+      <div class="note">
+        Договор всегда печатается через PDF. Справки ниже — на пробу: включенная справка открывается
+        PDF-ом в браузере и сразу уходит в печать, выключенная печатается, как раньше.
+      </div>
+      <form class="field-grid cols-2" id="printSettingsForm">
+        <label class="field">
+          <span>Справка ГИМС через PDF</span>
+          <input name="pdf_gims" type="checkbox" ${checked("pdf_gims")} ${settings ? "" : "disabled"} />
+        </label>
+        <label class="field">
+          <span>Водительская справка (обе стороны) через PDF</span>
+          <input name="pdf_driver" type="checkbox" ${checked("pdf_driver")} ${settings ? "" : "disabled"} />
+        </label>
+        <div class="employee-centers__hint field--wide">
+          Первую справку через PDF напечатайте на обычном листе и приложите к бланку: поля должны попасть
+          в свои строки. ${escapeHtml(PDF_BLANK_PRINT_HINT)}
+        </div>
+        <div class="note employee-note employee-note--error field--wide ${data.printSettingsError ? "" : "hidden"}" data-print-settings-error>${escapeHtml(data.printSettingsError || "")}</div>
+        <div class="actions field--wide">
+          <button class="primary-button" type="submit" ${settings ? "" : "disabled"}>Сохранить</button>
         </div>
       </form>
     </section>
@@ -4294,12 +4333,14 @@ function isContractDocument(documentItem) {
 async function openGeneratedDocumentInBrowser(documentItem) {
   const inlineUrl = buildGeneratedDocumentUrl(documentItem?.fileName, { inline: true });
   if (!inlineUrl) return false;
+  await refreshPrintSettingsForDocument(documentItem);
   if (shouldPrintDocumentAsPdf(documentItem)) {
     try {
       return await openGeneratedDocumentPdfForPrint(documentItem);
     } catch (error) {
-      console.warn("Не удалось открыть PDF договора", error);
-      showToast(`PDF договора не открылся: ${humanizeApiError(error, "ошибка сервера")}.`, 10000);
+      const { what } = describePdfFallback(documentItem);
+      console.warn(`Не удалось открыть PDF ${what}`, error);
+      showToast(`PDF ${what} не открылся: ${humanizeApiError(error, "ошибка сервера")}.`, 10000);
     }
   }
 
@@ -4368,18 +4409,86 @@ function buildGeneratedDocumentPdfUrl(fileName) {
   return `${API_BASE_URL}/documents/generated/${encodeURIComponent(fileName)}/pdf`;
 }
 
+// Справки, которые на пробу печатаются через PDF, по началу имени файла (имя шаблона). Включает
+// их админ в «Сотрудниках» → «Печать через PDF»; выключенная справка печатается, как раньше.
+const PDF_CERTIFICATE_FILE_PREFIXES = [
+  ["pdf_gims", ["гимс (судна)"]],
+  ["pdf_driver", ["водительская лицевая", "водительская обратн ст"]],
+];
+
+function getPdfCertificateSettingKey(fileName = "") {
+  const baseName = String(fileName || "").split(/[\\/]/).pop().toLowerCase();
+  if (!isExcelDocumentFile(baseName)) return "";
+  const match = PDF_CERTIFICATE_FILE_PREFIXES.find(([, prefixes]) => prefixes.some((prefix) => baseName.startsWith(prefix)));
+  return match ? match[0] : "";
+}
+
 // Договор печатаем из браузера через PDF. На части ПК Word не открывается по ссылке
 // ms-word: — договор падал в «Загрузки», и его искали и открывали вручную. PDF собирает
 // сервер, браузер показывает его и сразу открывает окно печати, как у графика работы.
+// Справки ГИМС и водительская — так же, если админ включил им печать через PDF.
 function shouldPrintDocumentAsPdf(documentItem) {
   const fileName = documentItem?.fileName || documentItem?.file_name || "";
-  return isWordDocumentFile(fileName) && isContractDocument(documentItem);
+  if (isWordDocumentFile(fileName) && isContractDocument(documentItem)) return true;
+  const settingKey = getPdfCertificateSettingKey(fileName);
+  return Boolean(settingKey && data.printSettings?.[settingKey]);
+}
+
+function isPdfCertificateDocument(documentItem) {
+  return Boolean(getPdfCertificateSettingKey(documentItem?.fileName || documentItem?.file_name || ""));
+}
+
+// Справка ложится на готовый бланк: браузер не должен ужимать лист «по размеру страницы».
+const PDF_BLANK_PRINT_HINT = "В окне печати масштаб — «По умолчанию» (100%), не «По размеру страницы»: иначе поля съедут с бланка.";
+
+function getPdfPrintHint(documentItem) {
+  return isPdfCertificateDocument(documentItem) ? PDF_BLANK_PRINT_HINT : "";
+}
+
+// Что не открылось PDF-ом и куда открываем вместо него: для сообщения сотруднику.
+function describePdfFallback(documentItem) {
+  return isPdfCertificateDocument(documentItem)
+    ? { what: "справки", fallback: "Открываем справку, как раньше." }
+    : { what: "договора", fallback: "Открываем договор в Word." };
+}
+
+// Настройки печати через PDF читает любой сотрудник. Не загрузились — справки печатаются, как раньше.
+async function loadPrintSettings() {
+  try {
+    data.printSettings = await apiRequest("/print-settings");
+    data.printSettingsError = "";
+  } catch (error) {
+    data.printSettingsError = humanizeApiError(error, "Не удалось загрузить настройки печати");
+  }
+  return data.printSettings;
+}
+
+// Перед печатью справки берем свежие настройки: админ мог выключить PDF на другом ПК.
+async function refreshPrintSettingsForDocument(documentItem) {
+  if (!getPdfCertificateSettingKey(documentItem?.fileName || documentItem?.file_name || "")) return;
+  await loadPrintSettings();
+}
+
+async function savePrintSettings(payload) {
+  try {
+    data.printSettings = await apiRequest("/print-settings", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+      headers: {},
+    });
+    data.printSettingsError = "";
+    renderApp();
+    showToast("Настройки печати сохранены");
+    return "";
+  } catch (error) {
+    return humanizeApiError(error, "Не удалось сохранить настройки печати");
+  }
 }
 
 // Сколько живет ссылка на PDF в окне печати: хватает, чтобы напечатать еще раз кнопкой «Печать».
 const PDF_PRINT_WINDOW_URL_TTL_MS = 30 * 60 * 1000;
 
-function renderPdfPrintWindow(targetWindow, { title = "Документ", pdfUrl = "" } = {}) {
+function renderPdfPrintWindow(targetWindow, { title = "Документ", pdfUrl = "", hint = "" } = {}) {
   targetWindow.document.open();
   targetWindow.document.write(`<!doctype html>
 <html lang="ru">
@@ -4393,6 +4502,7 @@ function renderPdfPrintWindow(targetWindow, { title = "Документ", pdfUrl
     body { display: flex; flex-direction: column; background: #525659; }
     header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: #fff; color: #17202a; }
     header strong { flex: 1; font-size: 15px; }
+    header small { flex: 2; font-size: 13px; color: #8a4b00; }
     header button { min-height: 36px; padding: 0 16px; border: 1px solid #147d64; border-radius: 10px; background: #147d64; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
     iframe { flex: 1; width: 100%; border: 0; }
   </style>
@@ -4400,6 +4510,7 @@ function renderPdfPrintWindow(targetWindow, { title = "Документ", pdfUrl
 <body>
   <header>
     <strong>${escapeHtml(title)}</strong>
+    ${hint ? `<small>${escapeHtml(hint)}</small>` : ""}
     <button type="button" id="pdf-print-button">Печать</button>
   </header>
   <iframe id="pdf-print-frame" title="${escapeHtml(title)}" src="${escapeHtml(pdfUrl)}"></iframe>
@@ -4409,7 +4520,7 @@ function renderPdfPrintWindow(targetWindow, { title = "Документ", pdfUrl
 }
 
 // PDF поверх программы: рамка на всю страницу с кнопками «Печать» и «Закрыть», печать сразу.
-function openPdfPrintOverlay(title, objectUrl) {
+function openPdfPrintOverlay(title, objectUrl, hint = "") {
   document.getElementById("pdfPrintOverlay")?.querySelector("[data-pdf-overlay-close]")?.click();
   const overlay = document.createElement("div");
   overlay.id = "pdfPrintOverlay";
@@ -4417,6 +4528,7 @@ function openPdfPrintOverlay(title, objectUrl) {
   overlay.innerHTML = `
     <div style="display:flex;align-items:center;gap:12px;padding:8px 16px;background:#fff;color:#17202a;font-family:Inter,'Segoe UI',Arial,sans-serif;">
       <strong style="flex:1;font-size:15px;">${escapeHtml(title)}</strong>
+      ${hint ? `<small style="flex:2;font-size:13px;color:#8a4b00;">${escapeHtml(hint)}</small>` : ""}
       <button type="button" class="primary-button" data-pdf-overlay-print>Печать</button>
       <button type="button" class="ghost-button" data-pdf-overlay-close>Закрыть</button>
     </div>
@@ -4456,9 +4568,13 @@ async function openGeneratedDocumentPdfForPrint(documentItem, targetWindow = nul
   if (!printWindow) {
     // Окна документа нет («ОК + договор»: договор собирается после сохранения, и новое окно
     // браузер к этому времени уже блокирует). Показываем PDF поверх программы и печатаем оттуда.
-    return openPdfPrintOverlay(documentItem?.title || "Договор", objectUrl);
+    return openPdfPrintOverlay(documentItem?.title || "Договор", objectUrl, getPdfPrintHint(documentItem));
   }
-  renderPdfPrintWindow(printWindow, { title: documentItem?.title || "Договор", pdfUrl: objectUrl });
+  renderPdfPrintWindow(printWindow, {
+    title: documentItem?.title || "Договор",
+    pdfUrl: objectUrl,
+    hint: getPdfPrintHint(documentItem),
+  });
   const frame = printWindow.document.getElementById("pdf-print-frame");
   const requestPrint = () => {
     try {
@@ -4482,12 +4598,14 @@ async function openGeneratedDocumentPdfForPrint(documentItem, targetWindow = nul
 
 async function openGeneratedDocumentDirectly(documentItem, options = {}) {
   const targetWindow = options.targetWindow || null;
+  await refreshPrintSettingsForDocument(documentItem);
   if (shouldPrintDocumentAsPdf(documentItem)) {
     try {
       return await openGeneratedDocumentPdfForPrint(documentItem, targetWindow);
     } catch (error) {
-      console.warn("Не удалось открыть PDF договора, открываем документ в Word", error);
-      showToast(`PDF договора не открылся: ${humanizeApiError(error, "ошибка сервера")}. Открываем договор в Word.`, 10000);
+      const { what, fallback } = describePdfFallback(documentItem);
+      console.warn(`Не удалось открыть PDF ${what}, открываем документ, как раньше`, error);
+      showToast(`PDF ${what} не открылся: ${humanizeApiError(error, "ошибка сервера")}. ${fallback}`, 10000);
     }
   }
   try {
@@ -8613,6 +8731,7 @@ function renderEmployeePage() {
                 }
               </section>
               ${renderNotificationSettingsCard()}
+              ${renderPrintSettingsCard()}
             </div>
           `
           : appState.auth.accessToken
@@ -15041,6 +15160,27 @@ function bindContentEvents() {
     if (notificationForm) showNotificationSettingsError(notificationForm, error);
   });
 
+  // Печать через PDF: переключатели справок ГИМС и водительской.
+  const printSettingsForm = contentRoot.querySelector("#printSettingsForm");
+  printSettingsForm?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const formData = new FormData(printSettingsForm);
+    const submitButton = printSettingsForm.querySelector('button[type="submit"]');
+    if (submitButton) submitButton.disabled = true;
+    const error = await savePrintSettings({
+      pdf_gims: formData.get("pdf_gims") === "on",
+      pdf_driver: formData.get("pdf_driver") === "on",
+    });
+    if (error) {
+      if (submitButton) submitButton.disabled = false;
+      const note = printSettingsForm.querySelector("[data-print-settings-error]");
+      if (note) {
+        note.textContent = error;
+        note.classList.remove("hidden");
+      }
+    }
+  });
+
   contentRoot.querySelectorAll("[data-delete-staff-user]").forEach((button) => {
     button.addEventListener("click", async () => {
       const userId = Number(button.dataset.deleteStaffUser || 0);
@@ -16737,7 +16877,12 @@ if (document.readyState === "loading") {
 // Клиенты, услуги и шаблоны сервер отдает только с токеном. Без входа их не грузим:
 // после входа их грузит performLogin.
 function loadBackendWorkspaceData() {
-  return Promise.allSettled([loadClientsFromBackend(appState.clientSearch), loadServicesFromBackend(), loadDocumentTemplatesFromBackend()])
+  return Promise.allSettled([
+    loadClientsFromBackend(appState.clientSearch),
+    loadServicesFromBackend(),
+    loadDocumentTemplatesFromBackend(),
+    loadPrintSettings(),
+  ])
     .then(() => restoreWorkplaceSelection());
 }
 

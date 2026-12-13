@@ -21,4 +21,5 @@ def healthcheck() -> dict[str, str | bool]:
         "database_url": engine.url.render_as_string(hide_password=True),
         "build_revision": settings.build_revision,
         "pdf_conversion": pdf_conversion.pdf_self_check_status,
+        "pdf_conversion_excel": pdf_conversion.pdf_excel_self_check_status,
     }
