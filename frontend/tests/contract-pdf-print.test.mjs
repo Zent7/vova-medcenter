@@ -40,6 +40,7 @@ function extractConst(name) {
 
 const PDF_HELPERS = [
   "isExcelDocumentFile",
+  "isPdfConvertibleDocumentFile",
   "getPdfCertificateSettingKey",
   "isPdfCertificateDocument",
   "getPdfPrintHint",
@@ -56,49 +57,25 @@ const DECLARATIONS = [
   ...PDF_HELPERS,
   "buildGeneratedDocumentPdfUrl",
   "shouldPrintDocumentAsPdf",
-  "renderPdfPrintWindow",
   "openGeneratedDocumentPdfForPrint",
   "openGeneratedDocumentDirectly",
 ];
 
-function makeElement() {
-  const listeners = {};
-  return {
-    listeners,
-    contentWindow: { printed: 0, focus() {}, print() { this.printed += 1; } },
-    addEventListener(type, callback) {
-      listeners[type] = callback;
-    },
-  };
-}
-
-function makePrintWindow() {
-  const frame = makeElement();
-  const button = makeElement();
+// Вкладка «Документ формируется», которую программа открыла до сборки документа.
+function makeTargetWindow() {
   return {
     closed: false,
-    html: "",
-    frame,
-    button,
-    focus() {},
-    print() {},
-    document: {
-      open() {},
-      write(html) {
-        this.owner.html += html;
-      },
-      close() {},
-      getElementById(id) {
-        return { "pdf-print-frame": frame, "pdf-print-button": button }[id] || null;
-      },
+    close() {
+      this.closed = true;
     },
   };
 }
 
-function load({ fetchObjectUrl, openViaTicket, printSettings = { pdf_gims: false, pdf_driver: false } }) {
+function load({ fetchObjectUrl, openViaTicket, printSettings = { pdf_gims: false, pdf_driver: false, pdf_other: false } }) {
   const timers = [];
   const revoked = [];
   const toasts = [];
+  const overlays = [];
   const settingsRequests = [];
   const data = { printSettings: null };
   const fakeWindow = {
@@ -120,8 +97,8 @@ function load({ fetchObjectUrl, openViaTicket, printSettings = { pdf_gims: false
     "humanizeApiError",
     "data",
     "apiRequest",
+    "openPdfPrintOverlay",
     `const API_BASE_URL = "https://site/api/v1";
-const PDF_PRINT_WINDOW_URL_TTL_MS = 1800000;
 ${PDF_CONSTS}
 ${DECLARATIONS.map(extractDeclaration).join("\n\n")}
 return { shouldPrintDocumentAsPdf, openGeneratedDocumentDirectly, buildGeneratedDocumentPdfUrl };`,
@@ -138,27 +115,41 @@ return { shouldPrintDocumentAsPdf, openGeneratedDocumentDirectly, buildGenerated
       settingsRequests.push(path);
       return { ...printSettings };
     },
+    (title, objectUrl, hint) => {
+      overlays.push({ title, objectUrl, hint });
+      return true;
+    },
   );
-  return { api, timers, revoked, toasts, data, settingsRequests };
+  return { api, timers, revoked, toasts, data, settingsRequests, overlays };
 }
 
 const contract = { title: "Договор на оказание платных медицинских услуг", fileName: "Договор_шаблон_2_7.docx" };
 
-test("договор Word печатается через PDF, справка и Excel — нет", () => {
-  const { api } = load({ fetchObjectUrl: async () => "", openViaTicket: () => true });
+test("договор Word печатается через PDF, остальные документы — по переключателю «Остальные документы»", () => {
+  const { api, data } = load({ fetchObjectUrl: async () => "", openViaTicket: () => true });
+  const medical = { title: "Справка 086", fileName: "086у_1.docx" };
+  const prof = { title: "Профосмотр", fileName: "проф_1.xls" };
   assert.equal(api.shouldPrintDocumentAsPdf(contract), true);
-  assert.equal(api.shouldPrintDocumentAsPdf({ title: "Справка 086", fileName: "086у_1.docx" }), false);
-  assert.equal(api.shouldPrintDocumentAsPdf({ title: "Профосмотр", fileName: "проф_1.xls" }), false);
+  // Настройки еще не загружены: остальные документы по умолчанию идут через PDF.
+  assert.equal(api.shouldPrintDocumentAsPdf(medical), true);
+  assert.equal(api.shouldPrintDocumentAsPdf(prof), true);
+  data.printSettings = { pdf_gims: true, pdf_driver: false, pdf_other: false };
+  assert.equal(api.shouldPrintDocumentAsPdf(medical), false, "админ выключил — как раньше");
+  assert.equal(api.shouldPrintDocumentAsPdf(prof), false);
+  assert.equal(api.shouldPrintDocumentAsPdf(contract), true, "договор через PDF всегда");
+  data.printSettings = { pdf_gims: false, pdf_driver: false, pdf_other: true };
+  assert.equal(api.shouldPrintDocumentAsPdf(medical), true);
+  assert.equal(api.shouldPrintDocumentAsPdf({ title: "XML", fileName: "семд_1.xml" }), false, "XML в PDF не переводится");
   assert.equal(
     api.buildGeneratedDocumentPdfUrl("Договор 1.docx"),
     "https://site/api/v1/documents/generated/%D0%94%D0%BE%D0%B3%D0%BE%D0%B2%D0%BE%D1%80%201.docx/pdf",
   );
 });
 
-test("PDF договора открывается в окне документа и сразу уходит в печать", async () => {
+test("PDF договора открывается поверх программы, а вкладка документа закрывается", async () => {
   const fetched = [];
   let wordOpened = false;
-  const { api, timers } = load({
+  const { api, overlays } = load({
     fetchObjectUrl: async (url) => {
       fetched.push(url);
       return "blob:https://site/pdf-1";
@@ -168,21 +159,74 @@ test("PDF договора открывается в окне документа
       return true;
     },
   });
-  const printWindow = makePrintWindow();
-  printWindow.document.owner = printWindow;
+  const targetWindow = makeTargetWindow();
 
-  assert.equal(await api.openGeneratedDocumentDirectly(contract, { targetWindow: printWindow }), true);
+  assert.equal(await api.openGeneratedDocumentDirectly(contract, { targetWindow }), true);
   assert.equal(wordOpened, false, "договор не уходит в Word и в «Загрузки»");
   assert.match(fetched[0], /\/documents\/generated\/.+\/pdf$/);
-  assert.match(printWindow.html, /<iframe id="pdf-print-frame"[^>]+src="blob:https:\/\/site\/pdf-1"/);
-  assert.match(printWindow.html, /Печать/);
+  assert.deepEqual(overlays, [{ title: contract.title, objectUrl: "blob:https://site/pdf-1", hint: "" }]);
+  assert.equal(targetWindow.closed, true, "вкладка «Документ формируется» не остается висеть");
+});
 
-  printWindow.frame.listeners.load();
-  timers.find((timer) => timer.delay === 300).callback();
-  assert.equal(printWindow.frame.contentWindow.printed, 1);
+test("остальной документ открывается PDF-ом поверх программы, как договор", async () => {
+  let wordOpened = false;
+  const { api, overlays, settingsRequests } = load({
+    fetchObjectUrl: async () => "blob:https://site/pdf-3",
+    openViaTicket: () => {
+      wordOpened = true;
+      return true;
+    },
+    printSettings: { pdf_gims: false, pdf_driver: false, pdf_other: true },
+  });
+  const targetWindow = makeTargetWindow();
+  const medical = { title: "Справка 086", fileName: "086у_1.docx" };
+  assert.equal(await api.openGeneratedDocumentDirectly(medical, { targetWindow }), true);
+  assert.deepEqual(settingsRequests, ["/print-settings"], "свежие настройки перед печатью");
+  assert.equal(wordOpened, false);
+  assert.equal(targetWindow.closed, true);
+  assert.equal(overlays[0].title, "Справка 086");
+  assert.equal(overlays[0].hint, "", "у документа Word подсказки про бланк нет");
 
-  printWindow.button.listeners.click();
-  assert.equal(printWindow.frame.contentWindow.printed, 2, "кнопка «Печать» печатает еще раз");
+  const prof = { title: "Выписка", fileName: "Выписка из Амб карты (профа)_1.xls" };
+  await api.openGeneratedDocumentDirectly(prof, {});
+  assert.match(overlays[1].hint, /По умолчанию/, "у Excel — подсказка про масштаб");
+});
+
+test("выключенные остальные документы открываются, как раньше, в автозакрывающейся вкладке", async () => {
+  let opened = null;
+  const { api, overlays } = load({
+    fetchObjectUrl: async () => assert.fail("PDF не нужен"),
+    openViaTicket: (url, item, targetWindow) => {
+      opened = { url, targetWindow };
+      return true;
+    },
+    printSettings: { pdf_gims: true, pdf_driver: true, pdf_other: false },
+  });
+  const targetWindow = makeTargetWindow();
+  assert.equal(await api.openGeneratedDocumentDirectly({ title: "086", fileName: "086у_1.docx" }, { targetWindow }), true);
+  assert.equal(overlays.length, 0);
+  assert.equal(opened.targetWindow, targetWindow);
+  // Вкладку Word/Excel закрывает openDocumentFileUrl.
+  assert.match(extractDeclaration("openDocumentFileUrl"), /scheduleDocumentTargetWindowClose\(targetWindow\)/);
+});
+
+test("если PDF документа не собрался, он открывается, как раньше, с причиной", async () => {
+  let opened = false;
+  const { api, toasts } = load({
+    fetchObjectUrl: async () => {
+      throw new Error("LibreOffice не успел собрать PDF");
+    },
+    openViaTicket: () => {
+      opened = true;
+      return true;
+    },
+    printSettings: { pdf_gims: false, pdf_driver: false, pdf_other: true },
+  });
+  const targetWindow = makeTargetWindow();
+  assert.equal(await api.openGeneratedDocumentDirectly({ title: "086", fileName: "086у_1.docx" }, { targetWindow }), true);
+  assert.equal(opened, true);
+  assert.equal(targetWindow.closed, false, "вкладка нужна для Word");
+  assert.match(toasts[0], /PDF документа не открылся: LibreOffice не успел собрать PDF\. Открываем документ, как раньше\./);
 });
 
 test("если PDF не собрался, договор открывается в Word, как раньше", async () => {
@@ -196,9 +240,7 @@ test("если PDF не собрался, договор открывается 
       return true;
     },
   });
-  const printWindow = makePrintWindow();
-  printWindow.document.owner = printWindow;
-  assert.equal(await api.openGeneratedDocumentDirectly(contract, { targetWindow: printWindow }), true);
+  assert.equal(await api.openGeneratedDocumentDirectly(contract, { targetWindow: makeTargetWindow() }), true);
   assert.equal(wordOpened, true);
   assert.match(toasts[0], /PDF договора не открылся: На сервере не установлен LibreOffice/, "сотрудник видит причину");
 });
@@ -211,7 +253,7 @@ test("кэш app.js поднят под печать договора в PDF", (
 
 // «ОК + договор» (autoOpenFile) и кнопка «Договор» на странице документов (forceGenerate)
 // раньше скачивали .docx мимо PDF.
-function loadOpenDemoDocument(documentItem) {
+function loadOpenDemoDocument(documentItem, printSettings = null) {
   const calls = [];
   const openDemoDocument = new Function(
     "data",
@@ -227,7 +269,7 @@ ${["isWordDocumentFile", "isContractDocument", "shouldPrintDocumentAsPdf", "esca
 ${extractDeclaration("openDemoDocument")}
 return openDemoDocument;`,
   )(
-    { documents: [], generatedDocuments: [] },
+    { documents: [], generatedDocuments: [], printSettings },
     async () => documentItem,
     (message) => calls.push(`toast:${message}`),
     (error, fallback) => fallback,
@@ -251,20 +293,25 @@ for (const option of ["autoOpenFile", "forceGenerate"]) {
   });
 }
 
-test("справка с forceGenerate по-прежнему скачивается", async () => {
-  const { openDemoDocument, calls } = loadOpenDemoDocument({
-    title: "Медицинская справка",
-    fileName: "086у_1.docx",
-    downloadUrl: "https://site/x",
-  });
+test("справка с forceGenerate открывается PDF-ом, а не скачивается", async () => {
+  const medical = { title: "Медицинская справка", fileName: "086у_1.docx", downloadUrl: "https://site/x" };
+  const { openDemoDocument, calls } = loadOpenDemoDocument(medical);
+  await openDemoDocument("medical", { forceGenerate: true });
+  assert.deepEqual(calls.filter((call) => !call.startsWith("toast:")), ["pdf"]);
+});
+
+test("справка с forceGenerate скачивается, если админ выключил PDF остальных документов", async () => {
+  const medical = { title: "Медицинская справка", fileName: "086у_1.docx", downloadUrl: "https://site/x" };
+  const { openDemoDocument, calls } = loadOpenDemoDocument(medical, { pdf_gims: true, pdf_driver: false, pdf_other: false });
   await openDemoDocument("medical", { forceGenerate: true });
   assert.deepEqual(calls.filter((call) => !call.startsWith("toast:")), ["download"]);
 });
 
-test("без окна документа PDF показывается поверх программы, а не в новом окне", () => {
+test("PDF всегда показывается поверх программы, а не в новом окне", () => {
   const source = extractDeclaration("openGeneratedDocumentPdfForPrint");
   assert.match(source, /openPdfPrintOverlay\(/);
   assert.doesNotMatch(source, /window\.open\(/);
+  assert.doesNotMatch(appSource, /function renderPdfPrintWindow\(/);
 });
 
 // Справки ГИМС и водительская печатаются через PDF на пробу, по переключателю админа.
@@ -275,24 +322,28 @@ const tractor = { title: "071у лицевая", fileName: "трактор ли�
 
 test("ГИМС и водительская идут через PDF только по своему переключателю", () => {
   const { api, data } = load({ fetchObjectUrl: async () => "", openViaTicket: () => true });
-  for (const item of [gims, driverFront, driverBack, tractor]) {
+  for (const item of [gims, driverFront, driverBack]) {
     assert.equal(api.shouldPrintDocumentAsPdf(item), false, `${item.fileName}: настройки не загружены — как раньше`);
   }
-  data.printSettings = { pdf_gims: true, pdf_driver: false };
+  data.printSettings = { pdf_gims: true, pdf_driver: false, pdf_other: false };
   assert.equal(api.shouldPrintDocumentAsPdf(gims), true);
   assert.equal(api.shouldPrintDocumentAsPdf(driverFront), false);
-  data.printSettings = { pdf_gims: false, pdf_driver: true };
+  data.printSettings = { pdf_gims: false, pdf_driver: true, pdf_other: false };
   assert.equal(api.shouldPrintDocumentAsPdf(gims), false);
   assert.equal(api.shouldPrintDocumentAsPdf(driverFront), true);
   assert.equal(api.shouldPrintDocumentAsPdf(driverBack), true);
-  assert.equal(api.shouldPrintDocumentAsPdf(tractor), false, "тракторная справка не в пробе");
+  assert.equal(api.shouldPrintDocumentAsPdf(tractor), false, "тракторная справка — в «остальных документах»");
+  data.printSettings = { pdf_gims: false, pdf_driver: false, pdf_other: true };
+  assert.equal(api.shouldPrintDocumentAsPdf(tractor), true);
+  assert.equal(api.shouldPrintDocumentAsPdf(gims), false, "у ГИМС свой переключатель");
+  assert.equal(api.shouldPrintDocumentAsPdf(driverFront), false, "у водительской свой переключатель");
   assert.equal(api.shouldPrintDocumentAsPdf({ title: "ГИМС XML", fileName: "ГИМС (судна)_1.xml" }), false);
 });
 
-test("перед печатью справки берутся свежие настройки, и PDF печатается с подсказкой про масштаб", async () => {
+test("перед печатью справки берутся свежие настройки, и PDF показывается с подсказкой про масштаб", async () => {
   const fetched = [];
   let excelOpened = false;
-  const { api, timers, settingsRequests } = load({
+  const { api, settingsRequests, overlays } = load({
     fetchObjectUrl: async (url) => {
       fetched.push(url);
       return "blob:https://site/pdf-2";
@@ -301,18 +352,13 @@ test("перед печатью справки берутся свежие на�
       excelOpened = true;
       return true;
     },
-    printSettings: { pdf_gims: true, pdf_driver: false },
+    printSettings: { pdf_gims: true, pdf_driver: false, pdf_other: false },
   });
-  const printWindow = makePrintWindow();
-  printWindow.document.owner = printWindow;
-  assert.equal(await api.openGeneratedDocumentDirectly(gims, { targetWindow: printWindow }), true);
+  assert.equal(await api.openGeneratedDocumentDirectly(gims, { targetWindow: makeTargetWindow() }), true);
   assert.deepEqual(settingsRequests, ["/print-settings"]);
   assert.equal(excelOpened, false);
   assert.match(fetched[0], /\/documents\/generated\/.+\.xls\/pdf$/);
-  assert.match(printWindow.html, /По умолчанию/);
-  printWindow.frame.listeners.load();
-  timers.find((timer) => timer.delay === 300).callback();
-  assert.equal(printWindow.frame.contentWindow.printed, 1);
+  assert.match(overlays[0].hint, /По умолчанию/);
 });
 
 test("выключенная справка печатается, как раньше", async () => {
@@ -323,7 +369,7 @@ test("выключенная справка печатается, как ран�
       excelOpened = true;
       return true;
     },
-    printSettings: { pdf_gims: false, pdf_driver: false },
+    printSettings: { pdf_gims: false, pdf_driver: false, pdf_other: true },
   });
   assert.equal(await api.openGeneratedDocumentDirectly(driverFront, {}), true);
   assert.equal(excelOpened, true);
@@ -351,9 +397,11 @@ test("админ включает и выключает печать справ�
   const card = extractDeclaration("renderPrintSettingsCard");
   assert.match(card, /name="pdf_gims" type="checkbox"/);
   assert.match(card, /name="pdf_driver" type="checkbox"/);
+  assert.match(card, /name="pdf_other" type="checkbox"/);
+  assert.match(appSource, /pdf_other: formData\.get\("pdf_other"\) === "on"/);
   assert.match(appSource, /\$\{renderNotificationSettingsCard\(\)\}\n\s*\$\{renderPrintSettingsCard\(\)\}/);
   assert.match(extractDeclaration("loadBackendWorkspaceData"), /loadPrintSettings\(\)/);
-  assert.ok(Number(indexSource.match(/app\.js\?v=(\d{8})-/)[1]) >= 20261213, "токен app.js поднят");
+  assert.ok(Number(indexSource.match(/app\.js\?v=(\d{8})-/)[1]) >= 20261214, "токен app.js поднят");
 });
 
 test("договор печатается, не сохраняя обращение второй раз и не дожидаясь обновления журнала", () => {

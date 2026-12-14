@@ -45,6 +45,32 @@ class PrintSettingsTests(unittest.TestCase):
         with self.Session() as db:
             settings = routes.read_print_settings(db=db)
         self.assertEqual((settings.pdf_gims, settings.pdf_driver), (True, False))
+        self.assertTrue(settings.pdf_other, "остальные документы по умолчанию открываются PDF-ом")
+
+    def test_admin_switches_other_documents_and_old_tab_keeps_them(self):
+        with self.Session() as db:
+            saved = routes.update_print_settings(
+                PrintSettingsUpdate(pdf_gims=True, pdf_driver=False, pdf_other=False), admin=self._admin(db), db=db
+            )
+            self.assertFalse(saved.pdf_other)
+        with self.Session() as db:
+            # Вкладка старой версии присылает только две справки: остальные документы остаются выключенными.
+            saved = routes.update_print_settings(
+                PrintSettingsUpdate(pdf_gims=False, pdf_driver=True), admin=self._admin(db), db=db
+            )
+            self.assertEqual((saved.pdf_gims, saved.pdf_driver, saved.pdf_other), (False, True, False))
+        with self.Session() as db:
+            saved = routes.update_print_settings(
+                PrintSettingsUpdate(pdf_gims=False, pdf_driver=True, pdf_other=True), admin=self._admin(db), db=db
+            )
+            self.assertTrue(saved.pdf_other)
+
+    def test_first_save_from_old_tab_keeps_other_documents_on(self):
+        with self.Session() as db:
+            saved = routes.update_print_settings(
+                PrintSettingsUpdate(pdf_gims=True, pdf_driver=True), admin=self._admin(db), db=db
+            )
+            self.assertTrue(saved.pdf_other)
 
     def test_admin_switches_both_and_can_roll_back(self):
         with self.Session() as db:
