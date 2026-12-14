@@ -3716,6 +3716,43 @@ def _fill_new_gims_xls_sheet(
     _write_xls_pairs(target_sheet, source_sheet, values)
 
 
+_LMK_COUNTRY_NAMES = {"россия", "рф", "российская федерация"}
+
+
+def _lmk_locality_key(part: str) -> str:
+    """«г. Санкт-Петербург», «Санкт-Петербург г» → «санкт-петербург»."""
+    text = re.sub(r"\s+", " ", (part or "").replace(".", " ")).strip().casefold()
+    text = re.sub(r"^(?:город|г)\s+", "", text)
+    text = re.sub(r"\s+(?:город|г)$", "", text)
+    return text.strip()
+
+
+def _lmk_address_without_city(address_line: str, city: str) -> str:
+    """Адрес для строки ЛМК без города: город печатается в своей строке выше.
+
+    Адрес карточки часто начинается с региона и города, а у городов
+    федерального значения они совпадают: «Санкт-Петербург, Санкт-Петербург,
+    ш. Петергофское, …». Убираются все такие начальные части, а не только
+    первая, иначе город печатается в справке дважды.
+    """
+    address_line = (address_line or "").strip()
+    city = (city or "").strip()
+    if not city or not address_line:
+        return address_line
+    city_match = re.search(
+        rf"(?:^|,)\s*(?:г(?:ород)?\.?\s*)?{re.escape(city)}\s*,?\s*",
+        address_line,
+        flags=re.IGNORECASE,
+    )
+    if city_match and address_line[city_match.end() :].strip():
+        address_line = address_line[city_match.end() :].strip()
+    city_key = _lmk_locality_key(city)
+    parts = [part.strip() for part in address_line.split(",")]
+    while len(parts) > 1 and _lmk_locality_key(parts[0]) in {city_key, *_LMK_COUNTRY_NAMES}:
+        parts.pop(0)
+    return ", ".join(part for part in parts if part)
+
+
 def _fill_new_lmk_xls_sheet(
     source_sheet,
     target_sheet,
@@ -3727,16 +3764,8 @@ def _fill_new_lmk_xls_sheet(
         for part in [context.get("FirstName", ""), context.get("MiddleName", "")]
         if part
     )
-    address_line = _lmk_address(context.get("AddressCalc", ""))
     city = context.get("CityCalc", "").strip()
-    if city and address_line:
-        city_match = re.search(
-            rf"(?:^|,)\s*(?:г(?:ород)?\.?\s*)?{re.escape(city)}\s*,?\s*",
-            address_line,
-            flags=re.IGNORECASE,
-        )
-        if city_match and address_line[city_match.end() :].strip():
-            address_line = address_line[city_match.end() :].strip()
+    address_line = _lmk_address_without_city(_lmk_address(context.get("AddressCalc", "")), city)
     _write_xls_pairs(
         target_sheet,
         source_sheet,
