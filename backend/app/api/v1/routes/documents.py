@@ -589,7 +589,8 @@ def download_generated_file_as_pdf(
     if not is_pdf_convertible(file_path):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="В PDF переводятся только документы Word и Excel")
     try:
-        content = convert_office_file_to_pdf_bytes(file_path)
+        # Договор (не бланк) вписывается в печатаемую область принтера: поля у него 4 мм.
+        content = convert_office_file_to_pdf_bytes(file_path, fit_to_printer=file_path.parent.name == "contracts")
     except PdfConversionError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     pdf_name = f"{file_path.stem}.pdf"

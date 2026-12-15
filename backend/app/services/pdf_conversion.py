@@ -192,9 +192,21 @@ def is_pdf_convertible(path: Path) -> bool:
     return path.suffix.lower() in PDF_EXPORT_FILTERS
 
 
-def convert_office_file_to_pdf_bytes(source_path: Path) -> bytes:
-    """Возвращает PDF документа Word или Excel. Ошибка перевода — PdfConversionError с текстом для сотрудника."""
+def convert_office_file_to_pdf_bytes(source_path: Path, *, fit_to_printer: bool = False) -> bytes:
+    """Возвращает PDF документа Word или Excel. Ошибка перевода — PdfConversionError с текстом для сотрудника.
 
+    Пустые листы в конце убираются. fit_to_printer (договор) ужимает лист Word так, чтобы его
+    края не попали в непечатаемую кромку принтера (app/services/pdf_pages.py)."""
+    from app.services.pdf_pages import contract_safe_margin_points, docx_smallest_margin_points, finish_pdf
+
+    content = _convert_office_file_to_pdf_bytes(source_path)
+    fit_from = None
+    if fit_to_printer and source_path.suffix.lower() == ".docx":
+        fit_from = docx_smallest_margin_points(source_path)
+    return finish_pdf(content, fit_margin_from=fit_from, fit_margin_to=contract_safe_margin_points())
+
+
+def _convert_office_file_to_pdf_bytes(source_path: Path) -> bytes:
     binary = _soffice_binary()
     if not binary:
         raise PdfConversionError("На сервере не установлен LibreOffice: PDF собрать нельзя")

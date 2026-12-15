@@ -34,7 +34,8 @@ class ContractPdfRouteTests(unittest.TestCase):
         docx.write_bytes(b"docx")
         with mock.patch.object(documents, "convert_office_file_to_pdf_bytes", return_value=b"%PDF-1.7 test") as convert:
             response = documents.download_generated_file_as_pdf(docx.name, None)
-        convert.assert_called_once_with(docx.resolve())
+        # Договор вписывается в печатаемую область принтера (app/services/pdf_pages.py).
+        convert.assert_called_once_with(docx.resolve(), fit_to_printer=True)
         self.assertEqual(response.media_type, "application/pdf")
         self.assertEqual(response.body, b"%PDF-1.7 test")
         self.assertTrue(response.headers["content-disposition"].startswith("inline;"))
@@ -46,7 +47,8 @@ class ContractPdfRouteTests(unittest.TestCase):
         xls.write_bytes(b"xls")
         with mock.patch.object(documents, "convert_office_file_to_pdf_bytes", return_value=b"%PDF-1.7 xls") as convert:
             response = documents.download_generated_file_as_pdf(xls.name, None)
-        convert.assert_called_once_with(xls.resolve())
+        # Бланк не ужимается: поля должны лечь на графы.
+        convert.assert_called_once_with(xls.resolve(), fit_to_printer=False)
         self.assertEqual(response.body, b"%PDF-1.7 xls")
 
     def test_pdf_route_refuses_xml_and_missing_files(self):
