@@ -13,8 +13,18 @@
 показывает ее сохраненный пустой результат, а LibreOffice пересчитывает и печатает «0»
 посреди верхнего края бланка. Формула в копии заменяется строкой из пробелов той же длины.
 
+3. Поля не меньше тех, что может напечатать принтер. У бланков ВУ, трактора и ГИМС левое и
+нижнее поле 0, верхнее 1 мм. Excel не печатает в непечатаемой кромке принтера: такое поле он
+доводит до кромки (около 4 мм), и весь бланк ложится правее и ниже. PDF же печатается из браузера
+в масштабе 100 % от края листа, и в декабре 2026 оборот ВУ из PDF вышел на 4–5 мм левее граф
+бланка: «Не установлено» легло на линию рамки, прочерки категорий — левее клеток. Поэтому в
+копии поля, которые меньше кромки, поднимаются до нее (`XLS_PDF_PRINTER_MARGIN_MM`, по
+умолчанию 4,2 мм — кромка лазерных принтеров HP и большинства других). Поднимаются только
+левое и верхнее поле: они и решают, где ляжет бланк. Масштаб «вписать» считается раньше, от
+полей бланка (ГИМС остается 87 %): подъем поля только сдвигает бланк, а не уменьшает его.
+
 Записи меняются только на месте и без смены длины: SETUP (масштаб), WSBOOL (флаг «вписать»),
-формула в FORMULA. Файл не пересохраняется, остальные настройки страницы не трогаются.
+LEFTMARGIN и TOPMARGIN, формула в FORMULA. Файл не пересохраняется, остальные настройки страницы не трогаются.
 Правится только копия для PDF: сформированный файл и печать через Excel остаются прежними.
 """
 
@@ -22,6 +32,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,6 +59,22 @@ _WSBOOL_FIT_TO_PAGE = 0x0100
 _SETUP_PORTRAIT = 0x0002
 _SETUP_NOT_INITIALIZED = 0x0004
 
+
+def printer_margin_inches() -> float:
+    """Непечатаемая кромка принтера, до которой Excel доводит меньшие поля (дюймы)."""
+    raw = os.environ.get("XLS_PDF_PRINTER_MARGIN_MM", "").strip().replace(",", ".")
+    try:
+        millimetres = float(raw) if raw else 4.2
+    except ValueError:
+        millimetres = 4.2
+    return max(0.0, min(millimetres, 20.0)) / 25.4
+
+
+# Где ляжет бланк, решают левое и верхнее поля: их и доводим до кромки. Правое и нижнее только
+# ограничивают страницу; у лицевой ВУ поднятое правое поле уносило последний столбец бланка
+# на второй лист, а Excel его печатает на первом. Их не трогаем.
+_POSITION_MARGINS = ("left", "top")
+
 # Поля по умолчанию BIFF8, если в листе нет своих записей полей (дюймы).
 _DEFAULT_MARGINS = {"left": 0.75, "right": 0.75, "top": 1.0, "bottom": 1.0}
 # Размеры бумаги в пунктах (книжная ориентация) по коду SETUP.iPaperSize.
@@ -72,6 +99,47 @@ class _SheetPageSetup:
     fit_width: int = 1
     fit_height: int = 1
     options: int = 0
+
+
+def _margin_record_offsets(stream: bytes, sheet_offset: int) -> dict[str, int]:
+    """{сторона: начало 8-байтного значения поля} для полей, записанных в листе."""
+    found: dict[str, int] = {}
+    offset = sheet_offset
+    while offset + 4 <= len(stream):
+        record_id, length = struct.unpack_from("<HH", stream, offset)
+        payload = offset + 4
+        if payload + length > len(stream):
+            break
+        if record_id in _MARGIN_RECORDS and length >= 8:
+            found[_MARGIN_RECORDS[record_id]] = payload
+        elif record_id == _RECORD_EOF:
+            break
+        offset = payload + length
+    return found
+
+
+def raise_margins_to_printer(path: Path, minimum: float | None = None) -> list[tuple[int, str, float]]:
+    """Поднимает поля меньше кромки принтера до нее, как Excel при печати. Возвращает [(лист, сторона, было)]."""
+    minimum = printer_margin_inches() if minimum is None else minimum
+    if minimum <= 0:
+        return []
+    original = path.read_bytes()
+    stream, sectors = _new_xls_workbook_stream(original)
+    file_bytes = bytearray(original)
+    raised: list[tuple[int, str, float]] = []
+    for sheet_index, sheet_offset in enumerate(_xls_sheet_offsets(stream)):
+        # Листа без записи поля это не касается: поле по умолчанию (0,75–1 дюйм) больше кромки.
+        for side, value_offset in _margin_record_offsets(stream, sheet_offset).items():
+            if side not in _POSITION_MARGINS:
+                continue
+            value = struct.unpack_from("<d", stream, value_offset)[0]
+            if value + 1e-9 >= minimum:
+                continue
+            _write_new_xls_stream_bytes(file_bytes, sectors, value_offset, struct.pack("<d", minimum))
+            raised.append((sheet_index, side, value))
+    if raised:
+        path.write_bytes(bytes(file_bytes))
+    return raised
 
 
 def _read_sheet_page_setup(stream: bytes, sheet_offset: int) -> tuple[_SheetPageSetup, dict[str, float]]:
@@ -200,8 +268,11 @@ def keep_empty_formula_results(path: Path) -> int:
 
 
 def prepare_xls_copy_for_pdf(path: Path) -> None:
-    """Готовит временную копию бланка к сборке PDF: масштаб и пустые формулы — как у Excel."""
+    """Готовит временную копию бланка к сборке PDF: поля, масштаб и пустые формулы — как у Excel."""
+    # Масштаб — от полей бланка, как его выверяли (ГИМС 87 %); затем поля до кромки: это только
+    # сдвиг бланка на листе, как у Excel, на масштаб он не влияет.
     freeze_excel_fit_to_page(path)
+    raise_margins_to_printer(path)
     keep_empty_formula_results(path)
 
 
