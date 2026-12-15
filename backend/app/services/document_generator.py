@@ -343,15 +343,19 @@ def _is_contract_template(template: DocumentTemplate) -> bool:
     return "договор" in text or "contract" in text
 
 
+# Подпись «Подпись» под линиями договора убирается. Только отдельным словом: до декабря 2026
+# шаблон резал и «подпись» внутри слов («подтверждаю это своей подписью» печаталось как
+# «своей ю»), и ФИО генерального директора — «в лице Баронина Виктора Евгеньевича» и под его
+# подписью. Клиника попросила ФИО вернуть: оно в тексте шаблона, программа его не трогает.
+CONTRACT_SIGNATURE_CAPTION_PATTERN = re.compile(
+    # После «подпись» не буква — ни сразу, ни в следующем куске текста того же абзаца.
+    r"(?<![А-Яа-яЁё])П\s*о\s*д\s*п\s*и\s*с\s*ь(?!(?:<(?!/w:p>)[^>]+>)*[А-Яа-яЁё])",
+    re.IGNORECASE,
+)
+
+
 def _cleanup_contract_xml(xml_text: str) -> str:
-    cleanup_patterns = [
-        r"Баронина\s+Виктора\s+Евгеньевича",
-        r"Баронин\s+Виктор\s+Евгеньевич",
-        r"П\s*о\s*д\s*п\s*и\s*с\s*ь",
-    ]
-    for pattern in cleanup_patterns:
-        xml_text = re.sub(pattern, "", xml_text, flags=re.IGNORECASE)
-    return xml_text
+    return CONTRACT_SIGNATURE_CAPTION_PATTERN.sub("", xml_text)
 
 
 # В тексте шаблона слово перед «в дальнейшем «Потребитель»» без окончания: его согласуем с полом клиента.

@@ -48,6 +48,12 @@ class TrailingBlankPagesTests(unittest.TestCase):
         content = pdf_pages.finish_pdf(_pdf([TEXT, TEXT, LIBREOFFICE_BLANK, None]))
         self.assertEqual(len(PdfReader(io.BytesIO(content)).pages), 2)
 
+    def test_page_with_only_table_frame_lines_at_the_end_is_dropped(self):
+        # Хвост рамки договора: две линии и ни слова.
+        frame = b"q 0.5 w 11.35 583.45 m 834.05 583.45 l S Q q 0.5 w 11.6 583.7 m 11.6 574.1 l S Q"
+        content = pdf_pages.finish_pdf(_pdf([TEXT, TEXT, frame]))
+        self.assertEqual(len(PdfReader(io.BytesIO(content)).pages), 2)
+
     def test_blank_page_in_the_middle_and_single_blank_page_stay(self):
         source = _pdf([TEXT, LIBREOFFICE_BLANK, TEXT])
         self.assertEqual(pdf_pages.finish_pdf(source), source)
@@ -91,6 +97,18 @@ class FitToPrinterTests(unittest.TestCase):
 class ContractPdfTests(unittest.TestCase):
     def words(self, content: bytes, page: int) -> str:
         return PdfReader(io.BytesIO(content)).pages[page].extract_text()
+
+    def test_filled_contract_with_long_client_name_stays_on_two_sheets(self):
+        from app.services.document_generator import _generate_docx
+
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        filled = folder / "contract.docx"
+        _generate_docx(CONTRACT, filled, {"ClientCalc": "Воробьева Татьяна Владимировна"}, cleanup_xml=True)
+        content = pdf_conversion.convert_office_file_to_pdf_bytes(filled, fit_to_printer=True)
+        reader = PdfReader(io.BytesIO(content))
+        self.assertEqual(len(reader.pages), 2)
+        self.assertIn("Баронин Виктор Евгеньевич", reader.pages[1].extract_text())
 
     def test_contract_prints_on_two_sheets_inside_printer_area(self):
         plain = pdf_conversion.convert_office_file_to_pdf_bytes(CONTRACT)

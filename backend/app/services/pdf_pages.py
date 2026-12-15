@@ -1,9 +1,10 @@
 """Доводка PDF, собранного LibreOffice, перед печатью из браузера.
 
-1. Пустые листы в конце убираются. Договор кончается таблицей реквизитов во всю высоту
-   второго листа, а после таблицы в Word всегда стоит пустой абзац. Word умещает его
-   на втором листе, LibreOffice переносит на третий, и в декабре 2026 договор печатался
-   с лишним чистым листом.
+1. Пустые листы в конце убираются: без текста и картинок, пусть даже с линиями. Договор —
+   таблица во всю высоту двух листов, а после таблицы в Word всегда стоит пустой абзац.
+   Word умещает все на двух листах, LibreOffice переносит на третий пустой абзац или,
+   когда ФИО клиента и адрес занимают лишнюю строку, хвост рамки таблицы. В декабре 2026
+   договор печатался с лишним листом.
 
 2. Договор вписывается в печатаемую область принтера. Поля договора 4 мм, а принтер у
    края листа не печатает (у МФУ клиники около 5–6 мм). Браузер печатает PDF в масштабе
@@ -28,10 +29,10 @@ logger = logging.getLogger(__name__)
 
 _POINTS_PER_MM = 72 / 25.4
 _DEFAULT_CONTRACT_SAFE_MARGIN_MM = 6.0
-# Операторы PDF, которые что-то рисуют на листе: текст, линии и заливки, картинки.
-_PAINTING_OPERATORS = {
+# Операторы PDF, которые кладут на лист текст или картинку. Лист в конце без них пустой, даже
+# если на нем есть линии: это хвост рамки таблицы, перенесенный с предыдущего листа.
+_CONTENT_OPERATORS = {
     b"Tj", b"TJ", b"'", b'"',
-    b"S", b"s", b"f", b"F", b"f*", b"B", b"B*", b"b", b"b*",
     b"Do", b"sh", b"BI", b"INLINE IMAGE",
 }
 
@@ -69,7 +70,7 @@ def _page_is_blank(page) -> bool:
         return True
     if not isinstance(contents, ContentStream):
         contents = ContentStream(contents, page.pdf)
-    return not any(operator in _PAINTING_OPERATORS for _operands, operator in contents.operations)
+    return not any(operator in _CONTENT_OPERATORS for _operands, operator in contents.operations)
 
 
 def finish_pdf(content: bytes, *, fit_margin_from: float | None = None, fit_margin_to: float = 0.0) -> bytes:
