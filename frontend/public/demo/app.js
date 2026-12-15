@@ -1918,7 +1918,8 @@ function hasDriverAdmissionCategoriesForVisit(visit) {
   return values.some((value) => normalizeDriverCategories(value).length > 0);
 }
 
-function getChairmanFormTypeForVisit(visit) {
+// Услуги обращения одной строкой: по ней председателю подбирается форма и окно печати.
+function getChairmanVisitServiceText(visit) {
   const services = getServicesForVisit(visit);
   const client = visit ? getClientPool().find((item) => String(item.id) === String(visit.clientId)) : getSelectedClient();
   const rawClient = client?.rawApiClient || {};
@@ -1934,6 +1935,11 @@ function getChairmanFormTypeForVisit(visit) {
     ...rawVisitServiceNames,
   ]
     .join(" "));
+  return { services, serviceText };
+}
+
+function getChairmanFormTypeForVisit(visit) {
+  const { services, serviceText } = getChairmanVisitServiceText(visit);
 
   if (services.some(isDriverService) || serviceText.includes("водител")) return "driver";
   if (services.some(isGimsService) || serviceText.includes("гимс")) return "gims";
@@ -1977,6 +1983,40 @@ function getChairmanFormTypeForVisit(visit) {
   if (services.some(isCertificateService)) return "certificate";
   if (hasDriverAdmissionCategoriesForVisit(visit)) return "driver";
   return "default";
+}
+
+// Названия услуг обращения ЛМК, каждое отдельно и в нижнем регистре.
+function getChairmanLmkServiceNames(visit) {
+  const { services } = getChairmanVisitServiceText(visit);
+  const rawNames = [
+    ...(Array.isArray(visit?.serviceNames) ? visit.serviceNames : []),
+    ...(Array.isArray(visit?.rawApiEncounter?.services) ? visit.rawApiEncounter.services : []),
+    ...services.map((service) => service?.name),
+  ];
+  return rawNames
+    .map((name) => normalizeSearchTextWithRepairs(typeof name === "string" ? name : name?.name || ""))
+    .filter((name) => name.includes("лмк"));
+}
+
+function isLmkCertificateServiceName(name) {
+  return name.includes("справк");
+}
+
+// В обращении есть услуга «ЛМК справка»: справка печатается на чистом листе А4,
+// номерной бланк ей не нужен.
+function chairmanVisitHasLmkCertificate(visit) {
+  const names = getChairmanLmkServiceNames(visit);
+  if (names.length) return names.some(isLmkCertificateServiceName);
+  // Услуги записаны только в карточке клиента: ищем по общей строке услуг.
+  return /лмк[\s-]*справк|справк\S*\s+лмк/.test(getChairmanVisitServiceText(visit).serviceText);
+}
+
+// В обращении есть сама книжка ЛМК (ЛМК-Н, ЛМК-ПР, продление): она печатается
+// на типографском бланке с номером. «Фото для ЛМК» книжкой не считается.
+function chairmanVisitHasLmkBook(visit) {
+  const names = getChairmanLmkServiceNames(visit);
+  if (!names.length) return true;
+  return names.some((name) => !isLmkCertificateServiceName(name) && !name.includes("фото"));
 }
 
 function getChairmanFormConfigForVisit(visit) {
@@ -15685,7 +15725,12 @@ function bindContentEvents() {
       const certificateTemplateMenu = Boolean(certificatePrintGroup);
       // В обращении ЛМК окно печати показывает только типографский бланк ЛМК:
       // документы профосмотра (29Н) остаются в окне печати профосмотра.
-      const showProfDocuments = getChairmanFormConfigForVisit(visit).type !== "lmk";
+      const isLmkVisit = getChairmanFormConfigForVisit(visit).type === "lmk";
+      const showProfDocuments = !isLmkVisit;
+      // Услуга «ЛМК справка»: справка ЛМК печатается на чистом листе А4 без номерного
+      // бланка. Если книжки ЛМК в обращении нет, окно бланка с номером не показывается.
+      const showLmkCertificate = isLmkVisit && chairmanVisitHasLmkCertificate(visit);
+      const showLmkBlank = !isLmkVisit || chairmanVisitHasLmkBook(visit) || !showLmkCertificate;
       // Карточка профосмотра печатает только документы профосмотра: бланка ЛМК в её окне нет.
       const profOnlyMenu = !certificateTemplateMenu && getChairmanFormConfigForVisit(visit).type === "prof";
       let selectedCertificateType = certificatePrintGroup?.currentType || "";
@@ -15788,6 +15833,7 @@ function bindContentEvents() {
             ${renderPrintCenterContext(centerName)}
             <input class="driver-print-classic__fio" value="${escapeHtml(client?.fullName || "Клиент")}" readonly />
 
+            ${showLmkBlank ? `
             <div class="chairman-print-results__section">
               <div class="driver-print-classic__caption">Типографский бланк ЛМК:</div>
               <div class="driver-print-classic__lookup">
@@ -15803,6 +15849,14 @@ function bindContentEvents() {
               </div>
               <button type="button" class="driver-print-classic__button chairman-print-results__wide chairman-print-results__book" data-chairman-print-menu-kind="lmk_title">Личная медицинская книжка</button>
             </div>
+            ` : ""}
+
+            ${showLmkCertificate ? `
+            <div class="chairman-print-results__section chairman-print-results__section--automatic">
+              <div class="driver-print-classic__caption">Справка ЛМК — на чистом листе А4, номер присваивается автоматически:</div>
+            </div>
+            <button type="button" class="driver-print-classic__button chairman-print-results__wide" data-chairman-print-menu-kind="lmk_certificate">Печать справки ЛМК</button>
+            ` : ""}
 
             ${showProfDocuments ? `
             <div class="chairman-print-results__section chairman-print-results__section--automatic">

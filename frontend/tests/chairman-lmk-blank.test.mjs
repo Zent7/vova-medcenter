@@ -133,11 +133,59 @@ test("LMK visit print menu shows only the LMK book block", () => {
     "const openChairmanPrintMenu = () =>",
     "const runChairmanPrint = async",
   );
-  assert.match(menuSource, /const showProfDocuments = getChairmanFormConfigForVisit\(visit\)\.type !== "lmk";/);
+  assert.match(menuSource, /const isLmkVisit = getChairmanFormConfigForVisit\(visit\)\.type === "lmk";/);
+  assert.match(menuSource, /const showProfDocuments = !isLmkVisit;/);
   const profBlock = menuSource.slice(menuSource.indexOf("${showProfDocuments ? `"));
   assert.ok(menuSource.includes("${showProfDocuments ? `"), "блок профосмотра не зависит от типа обращения");
   assert.ok(menuSource.indexOf("${showProfDocuments ? `") > menuSource.indexOf('data-chairman-print-menu-kind="lmk_title"'));
   for (const kind of ["lmk_certificate", "prof_conclusion", "prof_ambulatory_extract", "prof_ambulatory"]) {
     assert.ok(profBlock.slice(0, profBlock.indexOf('` : ""}')).includes(`data-chairman-print-menu-kind="${kind}"`), `${kind} вне блока профосмотра`);
   }
+});
+
+// Услуга «ЛМК справка»: председатель печатает справку на А4, а окно бланка
+// ЛМК с номером появляется, только когда в обращении есть сама книжка.
+function lmkVisitHelpers() {
+  const source = sourceBetween(
+    "// Услуги обращения одной строкой",
+    "function getChairmanFormTypeForVisit",
+  ) + sourceBetween(
+    "// Названия услуг обращения ЛМК",
+    "function getChairmanFormConfigForVisit",
+  );
+  return new Function(
+    "getServicesForVisit",
+    "getClientPool",
+    "getSelectedClient",
+    "normalizeSearchTextWithRepairs",
+    `${source}; return { chairmanVisitHasLmkCertificate, chairmanVisitHasLmkBook };`,
+  )(
+    (visit) => (visit.services || []).map((name) => ({ name })),
+    () => [],
+    () => null,
+    (value) => String(value ?? "").toLowerCase(),
+  );
+}
+
+test("LMK certificate service brings back the certificate print button", () => {
+  const { chairmanVisitHasLmkCertificate, chairmanVisitHasLmkBook } = lmkVisitHelpers();
+  const certificateOnly = { services: ["ЛМК справка"] };
+  assert.equal(chairmanVisitHasLmkCertificate(certificateOnly), true);
+  assert.equal(chairmanVisitHasLmkBook(certificateOnly), false);
+
+  const newBook = { services: ["ЛМК", "ЛМК справка", "Фото для ЛМК"] };
+  assert.equal(chairmanVisitHasLmkCertificate(newBook), true);
+  assert.equal(chairmanVisitHasLmkBook(newBook), true);
+
+  const extension = { services: ["Продление ЛМК"] };
+  assert.equal(chairmanVisitHasLmkCertificate(extension), false);
+  assert.equal(chairmanVisitHasLmkBook(extension), true);
+
+  const menuSource = sourceBetween(
+    "const openChairmanPrintMenu = () =>",
+    "const runChairmanPrint = async",
+  );
+  assert.match(menuSource, /\$\{showLmkCertificate \? `/);
+  assert.match(menuSource, /data-chairman-print-menu-kind="lmk_certificate">Печать справки ЛМК/);
+  assert.match(menuSource, /\$\{showLmkBlank \? `/);
 });
