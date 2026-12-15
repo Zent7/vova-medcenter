@@ -188,4 +188,6 @@ test("LMK certificate service brings back the certificate print button", () => {
   assert.match(menuSource, /\$\{showLmkCertificate \? `/);
   assert.match(menuSource, /data-chairman-print-menu-kind="lmk_certificate">Печать справки ЛМК/);
   assert.match(menuSource, /\$\{showLmkBlank \? `/);
+  // Кнопка справки есть в каждом окне печати ЛМК, не только при услуге «ЛМК справка».
+  assert.match(menuSource, /const showLmkCertificate = isLmkVisit;/);
 });

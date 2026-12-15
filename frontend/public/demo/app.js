@@ -15727,10 +15727,11 @@ function bindContentEvents() {
       // документы профосмотра (29Н) остаются в окне печати профосмотра.
       const isLmkVisit = getChairmanFormConfigForVisit(visit).type === "lmk";
       const showProfDocuments = !isLmkVisit;
-      // Услуга «ЛМК справка»: справка ЛМК печатается на чистом листе А4 без номерного
-      // бланка. Если книжки ЛМК в обращении нет, окно бланка с номером не показывается.
-      const showLmkCertificate = isLmkVisit && chairmanVisitHasLmkCertificate(visit);
-      const showLmkBlank = !isLmkVisit || chairmanVisitHasLmkBook(visit) || !showLmkCertificate;
+      // Справка ЛМК печатается на чистом листе А4 без номерного бланка; кнопка есть
+      // в любом окне печати ЛМК. Если в обращении только услуга «ЛМК справка», а книжки
+      // ЛМК нет, окно бланка с номером не показывается.
+      const showLmkCertificate = isLmkVisit;
+      const showLmkBlank = !isLmkVisit || chairmanVisitHasLmkBook(visit) || !chairmanVisitHasLmkCertificate(visit);
       // Карточка профосмотра печатает только документы профосмотра: бланка ЛМК в её окне нет.
       const profOnlyMenu = !certificateTemplateMenu && getChairmanFormConfigForVisit(visit).type === "prof";
       let selectedCertificateType = certificatePrintGroup?.currentType || "";
