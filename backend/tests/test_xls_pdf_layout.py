@@ -120,7 +120,7 @@ class XlsPdfLayoutTests(unittest.TestCase):
         self.addCleanup(lambda: os.environ.pop("XLS_PDF_PRINTER_MARGIN_MM", None) if old is None
                         else os.environ.__setitem__("XLS_PDF_PRINTER_MARGIN_MM", old))
         os.environ.pop("XLS_PDF_PRINTER_MARGIN_MM", None)
-        self.assertAlmostEqual(xls_pdf_layout.printer_margin_inches() * 25.4, 4.2)
+        self.assertAlmostEqual(xls_pdf_layout.printer_margin_inches() * 25.4, 4.5)
         os.environ["XLS_PDF_PRINTER_MARGIN_MM"] = "5,5"
         self.assertAlmostEqual(xls_pdf_layout.printer_margin_inches() * 25.4, 5.5)
         # 0 выключает подъем полей.
@@ -128,6 +128,45 @@ class XlsPdfLayoutTests(unittest.TestCase):
         path = self.copy("водительская обратн ст.xls")
         xls_pdf_layout.prepare_xls_copy_for_pdf(path)
         self.assertEqual(_margins(path)["left"], 0.0)
+
+    def test_rows_and_columns_follow_excel_print_grid(self):
+        # Excel клиники кладет строку на бумагу целыми пикселями по 0,7235 пт, а столбец — целыми
+        # пикселями знака в 7 пикселей. LibreOffice печатал по файлу: PDF ВУ выходил на 3,5 % выше,
+        # к низу бланка поля уезжали на 5 мм, к правому краю лицевой — на 2 мм (декабрь 2026).
+        import xlrd
+
+        for name in ("водительская обратн ст.xls", "водительская лицевая.xls", "ГИМС (судна).xls"):
+            with self.subTest(name=name):
+                path = self.copy(name)
+                before = xlrd.open_workbook(str(path), formatting_info=True).sheet_by_index(0)
+                size = path.stat().st_size
+                self.assertGreater(xls_pdf_layout.snap_grid_to_excel_print(path), 0)
+                self.assertEqual(path.stat().st_size, size)
+                after = xlrd.open_workbook(str(path), formatting_info=True).sheet_by_index(0)
+                self.assertEqual(sorted(after.rowinfo_map), sorted(before.rowinfo_map))
+                for row, info in before.rowinfo_map.items():
+                    pixels = int(info.height / 15 + 0.5)
+                    self.assertEqual(after.rowinfo_map[row].height, int(pixels * 0.7235 * 20 + 0.5))
+                    # LibreOffice не подбирает высоту по шрифту: Excel ее из файла не пересчитывает.
+                    self.assertTrue(after.rowinfo_map[row].height_mismatch)
+                    self.assertEqual(after.rowinfo_map[row].hidden, info.hidden)
+                for column, info in before.colinfo_map.items():
+                    width = after.colinfo_map[column].width
+                    pixels = int(info.width * 7 / 256 + 0.5)
+                    self.assertAlmostEqual(width * 7 / 256, pixels, delta=7 / 512)
+                    self.assertEqual(after.colinfo_map[column].hidden, info.hidden)
+
+    def test_row_scale_comes_from_environment(self):
+        old = os.environ.get("XLS_PDF_EXCEL_ROW_PT_PER_PX")
+        self.addCleanup(lambda: os.environ.pop("XLS_PDF_EXCEL_ROW_PT_PER_PX", None) if old is None
+                        else os.environ.__setitem__("XLS_PDF_EXCEL_ROW_PT_PER_PX", old))
+        os.environ.pop("XLS_PDF_EXCEL_ROW_PT_PER_PX", None)
+        self.assertAlmostEqual(xls_pdf_layout.excel_row_point_per_pixel(), 0.7235)
+        os.environ["XLS_PDF_EXCEL_ROW_PT_PER_PX"] = "0,75"
+        self.assertAlmostEqual(xls_pdf_layout.excel_row_point_per_pixel(), 0.75)
+        # Нелепое значение не ломает печать: берется мера Excel клиники.
+        os.environ["XLS_PDF_EXCEL_ROW_PT_PER_PX"] = "3"
+        self.assertAlmostEqual(xls_pdf_layout.excel_row_point_per_pixel(), 0.7235)
 
     def test_fit_scale_is_counted_from_template_margins(self):
         # ГИМС выверен на 87 %: подъем полей сдвигает бланк, но не уменьшает его.
