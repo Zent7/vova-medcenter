@@ -1,5 +1,9 @@
 (function () {
   const CHAIRMAN_MEDICAL_REQUIREMENTS_HISTORY_KEY = "vova-chairman-medical-requirements-history-v1";
+  // Текст справки 082/у, который карточка председателя вписывает сама.
+  const CERTIFICATE_082_DEFAULT_FINDINGS =
+    "клинически здоров, инфекционными заболеваниями не болеет. Не страдает заболеваниями, способными нанести вред здоровью людей, оговоренными в Международном Положении о медико-санитарных правилах от 2005г.";
+  const CERTIFICATE_082_DEFAULT_TERM = "1 год";
 
   function escapeHtml(value) {
     return String(value ?? "")
@@ -1139,31 +1143,17 @@
     `;
   }
 
+  // Справка 082/у в карточке председателя: только то, что меняется в самой справке —
+  // текст «При осмотре установлено» (уже вписан, врач может поправить), страна и срок.
   function renderCertificate082ChairmanClassic(template, exam, client, chairmanInfo) {
     const fields = exam.fields || {};
     const fullName = client?.fullName || client?.name || client?.fio || "Клиент";
-    const healthOptions = [
-      "Здоров",
-      "Не здоров",
-      "Годен",
-      "Не годен",
-      "Практически здоров",
-      "I группа здоровья",
-      "II группа здоровья",
-      "III группа здоровья",
-      "IV группа здоровья",
-      "V группа здоровья",
-    ];
-    const currentHealthStatus = String(fields.healthStatus || fields.conclusion || "Здоров");
-    const selectOptions = healthOptions.includes(currentHealthStatus)
-      ? healthOptions
-      : [currentHealthStatus, ...healthOptions];
-    const resultRow = (label, name, value = "") => `
-      <label class="certificate082-result-row">
-        <span>${escapeHtml(label)}</span>
-        <textarea class="doctor-classic-textarea certificate082-result-input" name="${escapeHtml(name)}">${escapeHtml(value)}</textarea>
-      </label>
-    `;
+    const fieldDefault = (key) => template.fields?.find((field) => field.key === key)?.defaultValue ?? "";
+    const findings = fields.certificate082Findings ?? (fieldDefault("certificate082Findings") || CERTIFICATE_082_DEFAULT_FINDINGS);
+    const term = fields.certificate082Term ?? (fieldDefault("certificate082Term") || CERTIFICATE_082_DEFAULT_TERM);
+    const sexKey = window.getClientSexKey?.(client) || "";
+    const sexLabel = sexKey === "female" ? "Женский" : sexKey === "male" ? "Мужской" : "";
+    const conclusion = String(fields.conclusion || fields.healthStatus || "Здоров");
 
     return `
       <div class="doctor-classic-backdrop" data-doctor-exam-modal>
@@ -1184,44 +1174,36 @@
             data-chairman-form-type="certificate082"
           >
             <div class="certificate082-patient-row">
-              <label>
-                <span>Дата рождения</span>
-                ${birthDateStatic(client)}
-              </label>
               <label class="certificate082-patient-row__fio">
                 <span>Ф.И.О.</span>
                 <input class="doctor-classic-input doctor-classic-input--fio" type="text" name="patientFullName" value="${escapeHtml(fullName)}" readonly />
               </label>
-              <div class="certificate082-patient-flags">
-                ${renderCheckboxField("hasGlasses", !!fields.hasGlasses, "очки")}
-                ${renderCheckboxField("hasHearingAid", !!fields.hasHearingAid, "слуховой аппарат")}
-              </div>
+              <label>
+                <span>Дата рождения</span>
+                ${birthDateStatic(client)}
+              </label>
+              <label>
+                <span>Пол</span>
+                <span class="doctor-classic-input doctor-classic-static${sexLabel ? "" : " doctor-classic-static--empty"}">${sexLabel ? escapeHtml(sexLabel) : "не указан"}</span>
+              </label>
             </div>
 
-            <label class="certificate082-requirements">
-              <span>Пункты вредности</span>
-              <div class="chairman-requirements-control">
-                <textarea class="doctor-classic-textarea certificate082-requirements__input" name="medicalRequirements" data-medical-requirements-input>${escapeHtml(fields.medicalRequirements ?? "")}</textarea>
-                <button type="button" class="chairman-requirements-picker-btn" data-medical-requirements-open title="Выбрать из сохранённых" aria-label="Выбрать из сохранённых">...</button>
-              </div>
+            <label class="certificate082-findings">
+              <span>При осмотре установлено:</span>
+              <textarea class="doctor-classic-textarea certificate082-findings__input" name="certificate082Findings">${escapeHtml(findings)}</textarea>
             </label>
 
-            <section class="certificate082-results" aria-label="Результаты обследований">
-              ${resultRow("ФЛГ", "fluorography", fields.fluorography ?? "")}
-              ${resultRow("ЭКГ", "ekgConclusion", fields.ekgConclusion || fields.ekg || "")}
-              ${resultRow("СПИД", "hivResult", fields.hivResult ?? "")}
-              ${resultRow("Гепатиты", "hepatitisResult", fields.hepatitisResult ?? "")}
-              ${resultRow("Страна", "country", fields.country ?? "")}
-            </section>
-
-            <label class="certificate082-health-status">
-              <span>По состоянию здоровья</span>
-              <select class="doctor-classic-select" name="healthStatus">
-                ${selectOptions.map((option) => `<option value="${escapeHtml(option)}" ${option === currentHealthStatus ? "selected" : ""}>${escapeHtml(option)}</option>`).join("")}
-              </select>
+            <label class="certificate082-line">
+              <span>Страна:</span>
+              <input class="doctor-classic-input" type="text" name="country" value="${escapeHtml(fields.country ?? "")}" />
             </label>
 
-            <input type="hidden" name="conclusion" value="${escapeHtml(currentHealthStatus)}" data-certificate082-conclusion />
+            <label class="certificate082-line">
+              <span>Срок:</span>
+              <input class="doctor-classic-input" type="text" name="certificate082Term" value="${escapeHtml(term)}" placeholder="например, 1 год" />
+            </label>
+
+            <input type="hidden" name="conclusion" value="${escapeHtml(conclusion)}" />
 
             <div class="chairman-actions certificate082-actions">
               <button type="submit" class="chairman-action-btn">Сохранить</button>
@@ -2767,16 +2749,6 @@
     if (!form) return;
 
     if (form.dataset.doctorRoleId === "chairman") {
-      if (form.dataset.chairmanFormType === "certificate082") {
-        const healthStatus = form.elements.healthStatus;
-        const conclusion = form.querySelector("[data-certificate082-conclusion]");
-        const syncHealthConclusion = () => {
-          if (conclusion && healthStatus) conclusion.value = healthStatus.value;
-        };
-        healthStatus?.addEventListener("change", syncHealthConclusion);
-        syncHealthConclusion();
-      }
-
       // Строка «Описать» нужна только при ограничениях: с ответом «НЕТ» её нет.
       if (form.dataset.chairmanFormType === "gto") {
         const restrictionsText = form.querySelector("[data-gto-restrictions-text]");

@@ -727,15 +727,78 @@ def _replace_text_tokens(xml_text: str, context: dict[str, str], *, xml_escape: 
     return xml_text
 
 
-def _replace_chairman_082_static_country(
+# Справка 082/у: строки, которые карточка председателя меняет в бланке. В бланке
+# заказчика они вписаны текстом («Страна: Болгария», «Сроком – на 1 год»,
+# «Сибирцев В.А»), а не метками, и Word режет их на куски, поэтому абзац
+# узнаём по началу текста и переписываем целиком одним куском.
+CERTIFICATE_082_DEFAULT_FINDINGS = (
+    "клинически здоров, инфекционными заболеваниями не болеет. Не страдает заболеваниями, "
+    "способными нанести вред здоровью людей, оговоренными в Международном Положении "
+    "о медико-санитарных правилах от 2005г."
+)
+CERTIFICATE_082_DEFAULT_TERM = "1 год"
+CERTIFICATE_082_PARAGRAPH_PATTERN = re.compile(r"<w:p(?![\w:])(?:\s[^>]*?)?(?<!/)>(?:(?!<w:p(?![\w:])).)*?</w:p>", re.S)
+CERTIFICATE_082_RUN_PATTERN = re.compile(r"<w:r(?![\w:])(?:\s[^>]*?)?(?<!/)>.*?</w:r>", re.S)
+# Точка после инициалов бывает в соседнем куске текста («В.А» + «. »): её тоже забираем,
+# иначе после «Петров П.П.» осталась бы вторая точка.
+CERTIFICATE_082_STATIC_DOCTOR_PATTERN = re.compile(
+    r"Сибирцев\s+В\.\s*А(?:\.|(</w:t></w:r>(?:(?!<w:t\b|</w:p>).)*?<w:t\b[^>]*>)\.)?",
+    re.S,
+)
+
+
+def _is_chairman_082_template(template_path: Path) -> bool:
+    return template_path.name.casefold() in CHAIRMAN_CERTIFICATE_082_TEMPLATE_FILES
+
+
+def _certificate_082_paragraph_lines(context: dict[str, str]) -> list[tuple[str, str]]:
+    findings = " ".join(str(context.get("Certificate082Findings", "") or "").split())
+    country = str(context.get("Country", "") or "").strip()
+    term = str(context.get("Certificate082Term", "") or "").strip().rstrip(".")
+    return [
+        ("при осмотре установлено", f"При осмотре установлено: {findings}".rstrip()),
+        ("страна", f"Страна: {country}".rstrip()),
+        ("сроком", f"Сроком – на {term}." if term else "Сроком –"),
+    ]
+
+
+def _rewrite_paragraph_text(paragraph_xml: str, text: str) -> str:
+    runs = list(CERTIFICATE_082_RUN_PATTERN.finditer(paragraph_xml))
+    text_runs = [run for run in runs if "<w:t" in run.group(0)]
+    if not text_runs:
+        return paragraph_xml
+    first_text = "".join(re.findall(r"<w:t\b[^>]*>([^<]*)</w:t>", text_runs[0].group(0)))
+    indent = first_text[: len(first_text) - len(first_text.lstrip())]
+    run_properties = re.search(r"<w:rPr>.*?</w:rPr>", text_runs[0].group(0), re.S)
+    new_run = (
+        f"<w:r>{run_properties.group(0) if run_properties else ''}"
+        f'<w:t xml:space="preserve">{escape_xml_text(indent + text)}</w:t></w:r>'
+    )
+    start = text_runs[0].start()
+    end = text_runs[-1].end()
+    # Закладки и пометки правописания между кусками текста больше ни к чему не относятся.
+    return paragraph_xml[:start] + new_run + paragraph_xml[end:]
+
+
+def _replace_chairman_082_static_lines(
     template_path: Path,
     xml_text: str,
     context: dict[str, str],
 ) -> str:
-    if template_path.name.casefold() not in CHAIRMAN_CERTIFICATE_082_TEMPLATE_FILES:
+    if not _is_chairman_082_template(template_path):
         return xml_text
-    country = escape_xml_text(str(context.get("Country", "") or "").strip())
-    return xml_text.replace(">Болгария<", f">{country}<")
+    pending = _certificate_082_paragraph_lines(context)
+
+    def replace_paragraph(match: re.Match[str]) -> str:
+        paragraph_xml = match.group(0)
+        paragraph_text = "".join(re.findall(r"<w:t\b[^>]*>([^<]*)</w:t>", paragraph_xml)).strip().casefold()
+        for index, (marker, line) in enumerate(pending):
+            if paragraph_text.startswith(marker):
+                pending.pop(index)
+                return _rewrite_paragraph_text(paragraph_xml, line)
+        return paragraph_xml
+
+    return CERTIFICATE_082_PARAGRAPH_PATTERN.sub(replace_paragraph, xml_text)
 
 
 def _replace_chairman_082_static_doctor(
@@ -743,12 +806,20 @@ def _replace_chairman_082_static_doctor(
     xml_text: str,
     context: dict[str, str],
 ) -> str:
-    if template_path.name.casefold() not in CHAIRMAN_CERTIFICATE_082_TEMPLATE_FILES:
+    """В строках «Председатель комиссии» и «Врач терапевт» — врачи карточек, «Фамилия И.О.»."""
+    if not _is_chairman_082_template(template_path):
         return xml_text
-    doctor_name = escape_xml_text(str(context.get("Doctor", "") or "").strip())
-    if not doctor_name:
-        return xml_text
-    return re.sub(r"Сибирцев\s+В\.А\.?", doctor_name, xml_text)
+    chairman = _first_non_empty(context.get("Certificate082ChairmanDoctor"), _doctor_short_name(context.get("Doctor")))
+    therapist = _first_non_empty(context.get("Certificate082TherapistDoctor"), chairman)
+    names = iter([chairman, therapist])
+
+    def replace_name(match: re.Match[str]) -> str:
+        name = next(names, therapist)
+        if not name:
+            return match.group(0)
+        return escape_xml_text(name) + (match.group(1) or "")
+
+    return CERTIFICATE_082_STATIC_DOCTOR_PATTERN.sub(replace_name, xml_text)
 
 
 def _append_bookmark_value(tree: ET.ElementTree, context: dict[str, str]) -> ET.ElementTree:
@@ -991,7 +1062,7 @@ def _generate_docx(
                     namespace_declarations = _document_namespace_declarations(xml_text)
                     xml_text = _strike_unadmitted_gto_lines(xml_text, context)
                     xml_text = _replace_text_tokens(xml_text, context, xml_escape=True)
-                    xml_text = _replace_chairman_082_static_country(template_path, xml_text, context)
+                    xml_text = _replace_chairman_082_static_lines(template_path, xml_text, context)
                     xml_text = _replace_chairman_082_static_doctor(template_path, xml_text, context)
                     xml_text = _replace_prof_29n_static_doctor_names(xml_text, context)
                     xml_text = _replace_certificate_086_static_doctor_names(xml_text, context)
@@ -6146,6 +6217,11 @@ def _ekg_print_conclusion(raw: object) -> str:
     return conclusion
 
 
+def _doctor_short_name(raw: object) -> str:
+    """«Фамилия Имя Отчество» → «Фамилия И.О.»; уже сокращённое имя не меняется."""
+    return _ekg_doctor_short_name(raw)
+
+
 def _ekg_doctor_short_name(raw: object) -> str:
     """Врач в строке «М.П … Врач:» бланка ЭКГ — «Фамилия И.О.», как в бланке заказчика.
 
@@ -6269,14 +6345,27 @@ def _chairman_082_context_overrides(
     template: DocumentTemplate,
     exams: list[DoctorExam],
     blank_form: BlankForm | None,
+    context: dict[str, str] | None = None,
 ) -> dict[str, str]:
     if not _template_file_names(template).intersection(CHAIRMAN_CERTIFICATE_082_TEMPLATE_FILES):
         return {}
 
-    chairman = _exam_map(exams).get("chairman")
+    exam_map = _exam_map(exams)
+    chairman = exam_map.get("chairman")
     fields = (chairman.fields_json or {}) if chairman is not None else {}
+    findings = fields.get("certificate082Findings")
+    term = fields.get("certificate082Term")
+    chairman_doctor = _doctor_short_name(
+        _first_non_empty(_exam_doctor_name(chairman), (context or {}).get("Doctor"))
+    )
+    therapist_doctor = _doctor_short_name(_exam_doctor_name(exam_map.get("therapist")))
     overrides = {
         "Country": _first_field_value(fields, "country", "destinationCountry", "destination_country"),
+        # Пустое поле в карточке оставляем пустым; текст по умолчанию — только если поля ещё нет.
+        "Certificate082Findings": CERTIFICATE_082_DEFAULT_FINDINGS if findings is None else str(findings).strip(),
+        "Certificate082Term": CERTIFICATE_082_DEFAULT_TERM if term is None else str(term).strip(),
+        "Certificate082ChairmanDoctor": chairman_doctor,
+        "Certificate082TherapistDoctor": _first_non_empty(therapist_doctor, chairman_doctor),
     }
     if blank_form is not None:
         full_number = str(blank_form.full_number or "").strip()
@@ -7151,7 +7240,7 @@ def generate_document(
                 start_after=_center_paper_journal_last_number(db, certificate_center_id),
             )
             context["CertificateNumber"] = sequential_number
-        context.update(_chairman_082_context_overrides(template, document_exams, blank_form))
+        context.update(_chairman_082_context_overrides(template, document_exams, blank_form, context))
         if contract_encounters:
             # Номер один на весь договор, с какой бы строки журнала его ни печатали.
             context["ContractNumber"] = f"Д-{contract_encounters[0].id}"

@@ -829,6 +829,8 @@
     { key: "hivResult", label: "Результат обследования на ВИЧ", type: "textarea", defaultValue: "" },
     { key: "hepatitisResult", label: "Результат обследования на гепатиты", type: "textarea", defaultValue: "" },
     { key: "country", label: "Страна назначения", type: "text", defaultValue: "" },
+    { key: "certificate082Findings", label: "При осмотре установлено", type: "textarea", defaultValue: "клинически здоров, инфекционными заболеваниями не болеет. Не страдает заболеваниями, способными нанести вред здоровью людей, оговоренными в Международном Положении о медико-санитарных правилах от 2005г." },
+    { key: "certificate082Term", label: "Срок", type: "text", defaultValue: "1 год" },
     { key: "healthStatus", label: "По состоянию здоровья", type: "select", options: ["Здоров", "Не здоров", "Годен", "Не годен", "Практически здоров", "I группа здоровья", "II группа здоровья", "III группа здоровья", "IV группа здоровья", "V группа здоровья"], defaultValue: "Здоров" },
 
     { key: "bloodGroup", label: "Группа крови", type: "select", options: ["0 (I)", "A (II)", "B (III)", "AB (IV)"], defaultValue: "0 (I)" },
