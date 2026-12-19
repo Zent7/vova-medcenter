@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 import re
 import shutil
+import struct
 import zipfile
 
 import xlrd
@@ -13,10 +14,14 @@ from app.core.config import settings
 from app.services.new_xls_templates import (
     LEGACY_XLS_TEMPLATE_BY_FILE,
     NEW_XLS_TEMPLATE_BY_FILE,
+    PROF2_SHEET_NAME,
     RETIRED_BLANK_NUMBER_LABEL,
+    legacy_xls_markers,
+    legacy_xls_placeholder,
     validate_editable_xls_template,
     validate_legacy_editable_xls_template,
 )
+from app.services.xls_marker_writer import add_markers_to_xls
 
 
 SUPPORTED_TEMPLATE_EXTENSIONS = {".docx", ".xml", ".xls", ".xlsx"}
@@ -539,6 +544,70 @@ def _retirable_override_file_names() -> tuple[str, ...]:
         | {spec.file_name for spec in LEGACY_XLS_TEMPLATE_BY_FILE.values()}
     )
     return (*OUTDATED_TEMPLATE_OVERRIDE_TOKENS, *xls_file_names)
+
+
+PROF2_TEMPLATE_FILE_NAME = "Справка_342н_псих_освид.xls"
+# Номер протокола ВК, который стоял в бланке 342н текстом и печатался на
+# каждой справке одинаковым («Проф2 4993»).
+_OLD_PROF2_PROTOCOL_TEXT = re.compile(r"^\s*Проф\s*2\s*№?\s*\d+\s*$", re.IGNORECASE)
+
+
+def prof2_copy_with_protocol_marker(file_bytes: bytes) -> bytes | None:
+    """Копия бланка 342н, где прежний постоянный номер протокола заменён меткой поля.
+
+    Заказчик правил этот бланк сам (шапка с реквизитами центра), поэтому его
+    копию без метки «Номер протокола» не откладываем, а вписываем метку на
+    место текста «Проф2 NNNN», где бы он ни стоял. Возвращает None, если метка
+    уже есть или такого текста на листе нет (тогда копия идёт обычной проверкой).
+    """
+    spec = LEGACY_XLS_TEMPLATE_BY_FILE[PROF2_TEMPLATE_FILE_NAME.casefold()]
+    field = next(item for item in spec.fields if item.field_id == "protocol_number")
+    try:
+        book = xlrd.open_workbook(file_contents=file_bytes, formatting_info=True)
+        sheet = book.sheet_by_name(PROF2_SHEET_NAME)
+    except Exception:
+        return None
+    markers = legacy_xls_markers(spec, field)
+    cells: list[tuple[int, int]] = []
+    for row_index in range(sheet.nrows):
+        for col_index, value in enumerate(sheet.row_values(row_index)):
+            if not isinstance(value, str) or not value:
+                continue
+            if any(marker in value for marker in markers):
+                return None
+            if _OLD_PROF2_PROTOCOL_TEXT.match(value):
+                cells.append((row_index, col_index))
+    if len(cells) != 1:
+        return None
+    try:
+        return add_markers_to_xls(file_bytes, PROF2_SHEET_NAME, {cells[0]: legacy_xls_placeholder(spec, field)})
+    except (ValueError, KeyError, IndexError, struct.error):
+        return None
+
+
+def add_protocol_number_to_prof2_copies() -> None:
+    """Вписать метку номера протокола в клиентские копии бланка 342н.
+
+    Вызывается при старте до ``retire_outdated_template_overrides()``.
+    Прежний файл остаётся рядом как ``*.before-protocol-number-<время>``.
+    """
+    for center_id in center_ids_with_override_folders():
+        try:
+            override_path = get_template_override_path(PROF2_TEMPLATE_FILE_NAME, center_id)
+            if not override_path.is_file():
+                continue
+            original = override_path.read_bytes()
+            updated = prof2_copy_with_protocol_marker(original)
+            if updated is None:
+                continue
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+            backup_path = override_path.with_name(f"{override_path.name}.before-protocol-number-{stamp}")
+            backup_path.write_bytes(original)
+            temp_path = override_path.with_name(f"{override_path.name}.converting")
+            temp_path.write_bytes(updated)
+            temp_path.replace(override_path)
+        except OSError:
+            continue
 
 
 def retire_outdated_template_overrides() -> None:

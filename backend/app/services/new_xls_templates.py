@@ -676,6 +676,8 @@ _PZ2_HEALTH_GROUP_FIELDS = tuple(
 _PZ2_MKB_FIELDS = _legacy_fields("ПЗ2", (("mkb_code", (82, 1)),))
 _PZ2_CHAIRMAN_FIELDS = _PZ2_LAB_FIELDS + _PZ2_ANTHROPOMETRY_FIELDS + _PZ2_HEALTH_GROUP_FIELDS + _PZ2_MKB_FIELDS
 
+PROF2_SHEET_NAME = "Проф2"
+PROF2_PROTOCOL_NUMBER_CELL = (4, 23)
 _PROF2_FIELDS = _legacy_fields(
     "Проф2",
     (
@@ -686,6 +688,10 @@ _PROF2_FIELDS = _legacy_fields(
         # пронумерованы по их месту в спецификации.
         ("department", (16, 6)), ("employer_phone", (16, 27)), ("employer_email", (16, 31)),
         ("okved", (20, 1)), ("contraindications", (35, 29)),
+        # «Протокол ВК №»: до декабря 2026 там стоял текст «Проф2 4993», и номер
+        # на каждой справке был один и тот же. Поле последнее: скрытые метки
+        # остальных полей пронумерованы по их месту в спецификации.
+        ("protocol_number", PROF2_PROTOCOL_NUMBER_CELL),
     ),
 )
 
@@ -861,6 +867,7 @@ _PROF2_LABELS = {
     "employer_email": "Email работодателя",
     "okved": "ОКВЭД",
     "contraindications": "Противопоказания",
+    "protocol_number": "Номер протокола",
 }
 
 _PROF_CONCLUSION_29N_LABELS = {

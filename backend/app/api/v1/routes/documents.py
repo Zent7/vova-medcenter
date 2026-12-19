@@ -38,9 +38,11 @@ from app.services.new_xls_templates import (
 from app.services.pdf_conversion import PdfConversionError, convert_office_file_to_pdf_bytes, is_pdf_convertible
 from app.services.print_queue import PrintQueueError, begin_job_printing
 from app.services.template_catalog import (
+    PROF2_TEMPLATE_FILE_NAME,
     SUPPORTED_TEMPLATE_EXTENSIONS,
     get_template_override_path,
     get_templates_root,
+    prof2_copy_with_protocol_marker,
     resolve_template_file,
     restore_center_template_default,
     sync_document_template_catalog,
@@ -272,6 +274,12 @@ def replace_document_template(
     try:
         with temp_path.open("wb") as target_file:
             shutil.copyfileobj(file.file, target_file)
+        if template.file_name.casefold() == PROF2_TEMPLATE_FILE_NAME.casefold():
+            # Копия, скачанная до поля «Номер протокола», ещё несёт текст
+            # «Проф2 NNNN»: вписываем на его место метку, а не отказываем.
+            upgraded = prof2_copy_with_protocol_marker(temp_path.read_bytes())
+            if upgraded is not None:
+                temp_path.write_bytes(upgraded)
         if editable_spec is not None:
             try:
                 validate_editable_xls_template(temp_path, editable_spec)

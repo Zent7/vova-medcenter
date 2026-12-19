@@ -70,6 +70,7 @@ from app.services.new_xls_templates import (
     NEW_XLS_TEMPLATE_BY_SHEET,
     PLACEHOLDER_FILL,
     PLACEHOLDER_LENGTH,
+    PROF2_PROTOCOL_NUMBER_CELL,
     PZ2_ANTHROPOMETRY_KEYS,
     PZ2_HEALTH_GROUPS,
     PZ2_LAB_FIRST_ROW,
@@ -129,6 +130,9 @@ DRIVER_MIAC_INDICATION_TOKENS = (
 # Справка ЛМК печатается на чистом листе А4, поэтому номерной бланк для неё
 # не расходуется, а порядковый номер подставляется в документ автоматически.
 LMK_CERTIFICATE_TEMPLATE = "ЛМК_справка_шаблон.docx"
+# Заключение врачебной психиатрической комиссии (справка 342н): «Протокол ВК №»
+# получает порядковый номер медцентра, как справка ЛМК.
+PROF2_CERTIFICATE_TEMPLATE = "Справка_342н_псих_освид.xls"
 
 CHAIRMAN_EXAM_DATE_TEMPLATE_FILES = frozenset(
     {
@@ -2685,6 +2689,7 @@ def _fill_prof2_xls_sheet(
         work_factors = _first_non_empty(context.get("Harmfulness"), context.get("Services"))
     pairs = [
         ((4, 29), _xls_excel_date(issue_date)),
+        (PROF2_PROTOCOL_NUMBER_CELL, context.get("ProtocolNumber", "")),
         ((8, 6), card_value("psych342PatientName") or context.get("ClientCalc", "")),
         ((10, 1), birth_and_sex),
         ((11, 1), context.get("AddressCalc", "")),
@@ -6430,6 +6435,11 @@ def _is_lmk_certificate_template(template: DocumentTemplate) -> bool:
     return file_name.casefold() == LMK_CERTIFICATE_TEMPLATE.casefold()
 
 
+def _is_prof2_certificate_template(template: DocumentTemplate) -> bool:
+    file_name = str(template.file_name or Path(template.file_path or "").name)
+    return file_name.casefold() == PROF2_CERTIFICATE_TEMPLATE.casefold()
+
+
 # Пространство advisory-блокировок для выдачи порядковых номеров ("LMK").
 SEQUENTIAL_NUMBER_LOCK_NAMESPACE = 0x4C4D4B
 
@@ -7240,6 +7250,17 @@ def generate_document(
                 start_after=_center_paper_journal_last_number(db, certificate_center_id),
             )
             context["CertificateNumber"] = sequential_number
+        elif _is_prof2_certificate_template(template):
+            # Номер протокола ВК: свой ряд у каждого медцентра, повторная печать
+            # того же обращения получает тот же номер.
+            sequential_number = _next_sequential_document_number(
+                db,
+                template_id=template.id,
+                client_id=client.id,
+                encounter_id=encounter.id if encounter else None,
+                center_id=encounter.center_id if encounter else None,
+            )
+            context["ProtocolNumber"] = sequential_number
         context.update(_chairman_082_context_overrides(template, document_exams, blank_form, context))
         if contract_encounters:
             # Номер один на весь договор, с какой бы строки журнала его ни печатали.

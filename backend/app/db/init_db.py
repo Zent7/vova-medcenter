@@ -13,6 +13,7 @@ from app.services.seed import seed_reference_data
 from app.services.document_generator import convert_center_contract_copies_to_attributes
 from app.models.center import Center
 from app.services.template_catalog import (
+    add_protocol_number_to_prof2_copies,
     retire_outdated_template_overrides,
     seed_center_template_defaults,
     split_shared_template_overrides,
@@ -507,6 +508,9 @@ def init_db() -> None:
     # Начальные наборы бланков центров раскладываем до проверки на устаревшие
     # метки: разложенная копия проходит ту же проверку, что и загруженная.
     seed_center_template_defaults([(center_id, code) for center_id, code in centers])
+    # В свои копии справки 342н вписываем метку номера протокола вместо
+    # постоянного «Проф2 4993», иначе проверка ниже отложила бы их целиком.
+    add_protocol_number_to_prof2_copies()
     retire_outdated_template_overrides()
     # Свои копии договора центров со словами пола текстом получают атрибуты шаблона.
     convert_center_contract_copies_to_attributes()
