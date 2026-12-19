@@ -2786,32 +2786,26 @@
       });
     }
 
+    // Вкладки психиатра переключаются на месте: без сохранения и
+    // перерисовки карточки. Выбранная вкладка уходит в поле "tab" и
+    // сохраняется вместе с карточкой по кнопке "Сохранить".
     modal.querySelectorAll("[data-psy-tab]").forEach((button) => {
-      button.addEventListener("click", async () => {
+      button.addEventListener("click", () => {
         const localForm = modal.querySelector("[data-doctor-exam-form]");
         if (!localForm) return;
 
+        const tabName = button.dataset.psyTab || "Анамнез";
         const hiddenTabInput = localForm.elements.tab;
         if (hiddenTabInput) {
-          hiddenTabInput.value = button.dataset.psyTab || "Анамнез";
+          hiddenTabInput.value = tabName;
         }
 
-        const doctorRoleId = localForm.dataset.doctorRoleId;
-        const examId = localForm.dataset.examId;
-        const template = window.getDoctorTemplate(doctorRoleId);
-        if (!template) return;
-
-        const values = collectFormData(localForm, template);
-        await window.saveDoctorExam(examId, values);
-
-        const state = window.appState?.doctorExamModal;
-        if (state?.isOpen) {
-          window.openDoctorExamCard({
-            clientId: state.clientId,
-            visitId: state.visitId,
-            doctorRoleId: state.doctorRoleId,
-          });
-        }
+        modal.querySelectorAll("[data-psy-tab]").forEach((tabButton) => {
+          tabButton.classList.toggle("psy-tab--active", tabButton.dataset.psyTab === tabName);
+        });
+        modal.querySelectorAll("[data-psy-panel]").forEach((panel) => {
+          panel.classList.toggle("hidden", panel.dataset.psyPanel !== tabName);
+        });
       });
     });
 
