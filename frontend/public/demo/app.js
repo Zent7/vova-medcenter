@@ -4708,7 +4708,9 @@ async function loadWorkflowData(options = {}) {
 
   data.workflowDataLoading = true;
   data.workflowDataError = "";
-  setTimeout(renderApp, 0);
+  // quietStart: под открытой карточкой врача «загрузка» не видна, а лишняя
+  // перерисовка всей страницы ей ни к чему.
+  if (!options.quietStart) setTimeout(renderApp, 0);
 
   try {
     const [
@@ -5634,9 +5636,16 @@ async function loadEncountersForClient(client) {
         .filter((visit) => String(visit.clientId) === String(client.id) && visit.backendId)
         .map((visit) => [String(visit.backendId), visit]),
     );
+    const encounterList = Array.isArray(encounters) ? encounters : [];
+    // Услуги всех обращений запрашиваем разом, а не по очереди: у постоянного
+    // клиента десятки обращений, и цепочка запросов держала открытие карточки
+    // врача по нескольку секунд (декабрь 2026).
+    const serviceItemsByEncounter = await Promise.all(
+      encounterList.map((encounter) => loadVisitServicesFromBackend(encounter.id)),
+    );
     const mappedVisits = [];
-    for (const encounter of Array.isArray(encounters) ? encounters : []) {
-      const serviceItems = await loadVisitServicesFromBackend(encounter.id);
+    for (const [encounterIndex, encounter] of encounterList.entries()) {
+      const serviceItems = serviceItemsByEncounter[encounterIndex];
       const serviceNames = serviceItems.map((item) => item.serviceName);
       const serviceIds = serviceItems.map((item) => item.serviceId);
       const serviceDetails = serviceItems.reduce((result, item) => {
@@ -5958,20 +5967,32 @@ function activateClientEncounter(clientId, encounterId) {
   return visit || null;
 }
 
-async function loadClientWorkspace(client, { encounterId = null } = {}) {
-  if (!client) return;
+// deferWorkflowData: журналы, согласия и карту пациента не ждём — их догружает
+// возвращённая функция startWorkflowData. Так карточка врача из строки журнала
+// открывается сразу после обращений и осмотров, а не после всех разделов.
+async function loadClientWorkspace(client, { encounterId = null, deferWorkflowData = false } = {}) {
+  if (!client) return null;
   data.medicalRecordEditMode = false;
   data.medicalRecordSaveError = "";
   await loadEncountersForClient(client);
   const visit = activateClientEncounter(client.id, encounterId) || getCurrentVisitForClient(client.id);
   appState.selectedEncounterId = visit?.backendId || encounterId || null;
   await loadDoctorExamsForClient(client, visit);
-  await loadWorkflowData({
+  const workflowOptions = {
     clientId: client.backendId || client.id,
     encounterId: visit?.backendId || null,
-  });
+  };
+  if (deferWorkflowData) {
+    persistDemoState();
+    return {
+      visit,
+      startWorkflowData: () => loadWorkflowData({ ...workflowOptions, quietStart: true }),
+    };
+  }
+  await loadWorkflowData(workflowOptions);
   persistDemoState();
   renderApp();
+  return { visit, startWorkflowData: null };
 }
 
 function mergeFullClientWithDashboardRow(client, fullClient) {
@@ -15450,25 +15471,37 @@ function bindContentEvents() {
         showToast(humanizeApiError(error, "Не удалось загрузить карточку клиента"));
         return;
       }
+      // Печать ждёт все разделы клиента, как раньше; карточка врача — только
+      // обращения и осмотры, остальное догружается уже под открытой карточкой.
+      const isPrintClick = doctorRoleId === "print";
+      let workspace = null;
       if (!wasSameSelection || !loadedVisit) {
-        await loadClientWorkspace(selectedClient, { encounterId: nextEncounterId });
+        workspace = await loadClientWorkspace(selectedClient, {
+          encounterId: nextEncounterId,
+          deferWorkflowData: Boolean(selectedClient && doctorRoleId && !isPrintClick),
+        });
       } else {
         renderApp();
       }
 
       if (selectedClient && doctorRoleId) {
         const activeVisit = getCurrentVisitForClient(selectedClient.id) || getOrCreateDraftVisit(selectedClient.id);
-        if (doctorRoleId === "print") {
+        if (isPrintClick) {
           await openPrintFlowForVisit(selectedClient, activeVisit);
           return;
         }
-        await loadDoctorExamsForClient(selectedClient, activeVisit);
+        // Осмотры этого обращения loadClientWorkspace только что загрузил:
+        // второй такой же запрос лишь задерживал карточку.
+        if (!workspace || String(workspace.visit?.id || "") !== String(activeVisit.id)) {
+          await loadDoctorExamsForClient(selectedClient, activeVisit);
+        }
         openDoctorExamCard({
           clientId: selectedClient.id,
           visitId: activeVisit.id,
           doctorRoleId,
         });
       }
+      if (workspace?.startWorkflowData) void workspace.startWorkflowData();
     });
 
     button.addEventListener("dblclick", async (event) => {
