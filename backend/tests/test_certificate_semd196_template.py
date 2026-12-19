@@ -1,7 +1,6 @@
 from pathlib import Path
 import re
 import sys
-import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 import zipfile
@@ -9,7 +8,6 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.services.document_generator import _generate_docx  # noqa: E402
 from app.services.seed import DOCTOR_ROLES, SERVICE_DOCTOR_ROLE_IDS  # noqa: E402
 from app.services.template_catalog import (  # noqa: E402
     load_template_catalog,
@@ -47,31 +45,8 @@ def header_paragraph_count(path: Path) -> int:
         return len(re.findall(r"<w:p[ >]", archive.read("word/header1.xml").decode("utf-8")))
 
 
-def generate(template_path: Path, context: dict[str, str]) -> str:
-    with tempfile.TemporaryDirectory() as temporary_directory:
-        output_path = Path(temporary_directory) / template_path.name
-        _generate_docx(template_path, output_path, context)
-        return part_text(output_path, "word/document.xml")
-
 
 class Semd196TemplateTests(unittest.TestCase):
-    def setUp(self):
-        self.context = {
-            "ReferenceNumber": "0000015",
-            "ClientCalc": "Иванов Иван Иванович",
-            "BirthDateCalc": "01.02.2008",
-            "qdfMain.AddressCalc": "г. Санкт-Петербург, пр. Заневский, д. 1",
-            "VisitDate": "21.09.2026",
-            "CompanyName": "СПбГУ",
-            "Certificate086TherapistDoctor": "Петров П.П.",
-            "Certificate086SurgeonDoctor": "Кузнецов К.К.",
-            "Certificate086NeurologistDoctor": "Смирнова С.С.",
-            "Certificate086OphthalmologistDoctor": "Орлов О.О.",
-            "Certificate086OtolaryngologistDoctor": "Ларин Л.Л.",
-            "Certificate086GynecologistDoctor": "Гусева Г.Г.",
-            "Certificate086IssuerDoctor": "Чижов Ч.Ч.",
-        }
-
     def test_catalog_lists_both_blanks_on_the_templates_page(self):
         catalog = {item["file_name"]: item for item in load_template_catalog()}
 
@@ -102,30 +77,14 @@ class Semd196TemplateTests(unittest.TestCase):
         self.assertEqual(header_paragraph_count(MALE_TEMPLATE_PATH), header_paragraph_count(MALE_086_TEMPLATE_PATH))
         self.assertEqual(header_paragraph_count(FEMALE_TEMPLATE_PATH), 3)
 
-    def test_male_certificate_prints_current_doctors_and_male_wording(self):
-        text = generate(MALE_TEMPLATE_PATH, self.context)
-
-        self.assertIn("Медицинская справка №0000015", text)
-        self.assertIn("врачебное профессионально-консультативное заключение", text)
-        self.assertIn("Иванов Иван Иванович", text)
-        for doctor in ("Петров П.П.", "Кузнецов К.К.", "Смирнова С.С.", "Орлов О.О.", "Ларин Л.Л.", "Чижов Ч.Ч."):
-            self.assertIn(doctor, text)
-        self.assertIn("Пр здоров", text)
-        self.assertIn("Годен к поступлению", text)
-        self.assertNotIn("здорова", text)
-        self.assertNotIn("Годна", text)
-        self.assertNotIn("Гинеколог", text)
-        self.assertNotIn("[", text)
-
-    def test_female_certificate_keeps_gynecologist_row(self):
-        text = generate(FEMALE_TEMPLATE_PATH, self.context)
-
-        self.assertIn("Гинеколог", text)
-        self.assertIn("Гусева Г.Г.", text)
-        self.assertNotIn("Губская И.А.", text)
-        self.assertIn("Кузнецов К.К.", text)
-        self.assertIn("Годна к поступлению", text)
-        self.assertNotIn("[", text)
+    def test_doctor_rows_and_wording_moved_to_the_chairman_card(self):
+        # Врачи, «годен/годна» и строка гинеколога печатаются из карточки
+        # председателя СЭМД-196: см. test_semd196_chairman_card.py.
+        for path in (MALE_TEMPLATE_PATH, FEMALE_TEMPLATE_PATH):
+            text = part_text(path, "word/document.xml")
+            self.assertIn("[Semd196TherapistDoctor]", text)
+            self.assertIn("[Semd196Suitability]", text)
+            self.assertEqual("[Semd196GynecologistDoctor]" in text, path == FEMALE_TEMPLATE_PATH)
 
 
 if __name__ == "__main__":

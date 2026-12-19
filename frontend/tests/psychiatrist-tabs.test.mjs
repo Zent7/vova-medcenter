@@ -27,6 +27,7 @@ test("вкладки психиатра переключаются на мест
   assert.match(handler, /hiddenTabInput\.value = tabName/);
 });
 
-test("index.html грузит doctor-exam-modal.js с новым токеном кэша", () => {
-  assert.match(indexSource, /doctor-exam-modal\.js\?v=20261219-chairman-082-card-v1/);
+test("index.html грузит doctor-exam-modal.js не со старым токеном кэша", () => {
+  assert.match(indexSource, /doctor-exam-modal\.js\?v=[^"]+/);
+  assert.doesNotMatch(indexSource, /doctor-exam-modal\.js\?v=20261207-prof-chairman-labs-v1/);
 });

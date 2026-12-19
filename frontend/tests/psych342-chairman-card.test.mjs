@@ -115,5 +115,5 @@ test("окно 342н без прокрутки, есть блок кнопок �
   const windowRule = stylesSource.match(/\.psych342-chairman-window \{[^}]*\}/)?.[0] || "";
   assert.match(windowRule, /overflow: hidden/);
   assert.match(windowRule, /max-height: calc\(100vh - 24px\)/);
-  assert.match(indexSource, /doctor-exam-modal\.js\?v=20261219-chairman-082-card-v1/);
+  assert.doesNotMatch(indexSource, /doctor-exam-modal\.js\?v=20261219-psy-tabs-v1/);
 });

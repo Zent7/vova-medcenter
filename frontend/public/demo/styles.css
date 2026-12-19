@@ -3590,6 +3590,139 @@ body[data-page="dashboard"] .sketch-table__grid--row > .excel-doctor-mark {
   }
 }
 
+/* Карточка председателя для справки СЭМД-196. */
+.semd196-chairman-window {
+  width: min(980px, 96vw);
+  background: #f3f6f8;
+}
+
+.semd196-chairman-form {
+  display: grid;
+  gap: 14px;
+  padding: 18px 22px 22px;
+  color: #1d2b36;
+}
+
+.semd196-section {
+  display: grid;
+  gap: 12px;
+  padding: 14px 18px 16px;
+  background: #fff;
+  border: 1px solid #dfe6ec;
+  border-radius: 12px;
+}
+
+.semd196-section__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.semd196-section__head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.semd196-section__head small,
+.semd196-hint {
+  color: #5b6b78;
+  font-size: 12px;
+}
+
+.semd196-patient {
+  grid-template-columns: 170px minmax(0, 1fr);
+}
+
+.semd196-patient .semd196-field--wide,
+.semd196-patient .semd196-hint {
+  grid-column: 1 / -1;
+}
+
+.semd196-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.semd196-grid--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.semd196-field {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+}
+
+.semd196-field > span {
+  color: #455664;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.semd196-field--span2 {
+  grid-column: span 2;
+}
+
+.semd196-textarea {
+  min-height: 56px;
+  resize: vertical;
+}
+
+.semd196-study {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid #e6ecf0;
+}
+
+.semd196-section__head + .semd196-study {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.semd196-study h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.semd196-study .semd196-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.semd196-grid--two .semd196-study .semd196-grid {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.semd196-doctor-row {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr) 220px;
+  gap: 10px;
+  align-items: center;
+}
+
+.semd196-doctor-row--head span {
+  color: #5b6b78;
+  font-size: 12px;
+}
+
+@media (max-width: 780px) {
+  .semd196-patient,
+  .semd196-grid,
+  .semd196-grid--two,
+  .semd196-study .semd196-grid,
+  .semd196-doctor-row {
+    grid-template-columns: 1fr;
+  }
+
+  .semd196-field--span2 {
+    grid-column: auto;
+  }
+}
+
 .sanatorium-patient-strip {
   display: grid;
   grid-template-columns: 170px minmax(320px, 1fr) auto;

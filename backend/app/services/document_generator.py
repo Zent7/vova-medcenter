@@ -6326,6 +6326,116 @@ def _gto_checked(fields: dict, key: str) -> bool:
     return _truthy_driver_value(value)
 
 
+# Справка СЭМД-196 (бумажная копия, бланки 086у для мужчин и женщин). Всё, что
+# в бланке стояло текстом (перенесённые заболевания, заключения врачей и их ФИО,
+# исследования, заключение о пригодности), председатель заполняет в своей
+# карточке; у каждого поля свой атрибут шаблона: поле semd196X → [Semd196X].
+SEMD196_TEMPLATE_FILES = {"сэмд-196.жен_шаблон.docx", "сэмд-196.муж_шаблон.docx"}
+# (код специальности, часть ключа поля, заключение по умолчанию: муж., жен.)
+SEMD196_DOCTORS: tuple[tuple[str, str, tuple[str, str]], ...] = (
+    ("therapist", "Therapist", ("Пр здоров", "Пр здорова")),
+    ("surgeon", "Surgeon", ("хирургической патологии не выявлено",) * 2),
+    ("neurologist", "Neurologist", ("очаговой неврологической симптоматики не выявлено",) * 2),
+    ("ophthalmologist", "Ophthalmologist", ("патологии органа зрения не выявлено",) * 2),
+    ("otolaryngologist", "Otolaryngologist", ("патологии ЛОР-органов не выявлено",) * 2),
+    ("gynecologist", "Gynecologist", ("практически здорова",) * 2),
+)
+# Поля со значением из бланка: оно печатается, пока председатель поле не менял.
+SEMD196_TEXT_DEFAULTS = {
+    "semd196PastDiseases": "ОРВИ",
+    "semd196Vaccinations": "по возрасту",
+    "semd196EkgRhythm": "синусовый",
+    "semd196EkgAxis": "нормальная",
+    "semd196EkgComplexes": "без особенностей",
+    "semd196CytologyResult": "без патологии.",
+    "semd196BacterioscopyResult": "без патологии.",
+    "semd196Contraindications": "Медицинские противопоказания для обучения отсутствуют.",
+    "semd196HealthGroup": "1 (основная)",
+}
+SEMD196_SUITABILITY_DEFAULTS = (
+    "Годен к поступлению (на работу) в вышеуказанное заведение",
+    "Годна к поступлению (на работу) в вышеуказанное заведение",
+)
+# Даты и значения анализов: пустое поле оставляет в строке место, чтобы
+# вписать результат от руки, как в прежнем бланке.
+SEMD196_BLANK_FIELDS = (
+    "semd196FluorographyDate", "semd196FluorographyResult",
+    "semd196EkgHeartRate",
+    "semd196OakDate", "semd196OakHemoglobin", "semd196OakErythrocytes",
+    "semd196OakLeukocytes", "semd196OakColorIndex", "semd196OakEsr",
+    "semd196OamDate", "semd196OamProtein", "semd196OamGlucose",
+    "semd196OamLeukocytes", "semd196OamErythrocytes",
+    "semd196BiochemistryDate", "semd196BiochemistryCholesterol", "semd196BiochemistryGlucose",
+    "semd196CytologyDate", "semd196BacterioscopyDate",
+)
+SEMD196_BLANK_WIDTH = 10
+
+
+def _semd196_is_female(client: Client | None) -> bool:
+    sex = str(getattr(client, "sex", "") or "").strip().casefold()
+    return sex.startswith(("f", "ж", "w"))
+
+
+def _semd196_token(field_key: str) -> str:
+    return "S" + field_key[1:]
+
+
+def semd196_default_fields(female: bool) -> dict[str, str]:
+    """Значения полей карточки СЭМД-196 по умолчанию — текст бланка заказчика."""
+
+    defaults = dict(SEMD196_TEXT_DEFAULTS)
+    for role_id, key, conclusions in SEMD196_DOCTORS:
+        if role_id == "gynecologist" and not female:
+            continue
+        defaults[f"semd196{key}Conclusion"] = conclusions[1 if female else 0]
+    defaults["semd196Suitability"] = SEMD196_SUITABILITY_DEFAULTS[1 if female else 0]
+    return defaults
+
+
+def _semd196_context_overrides(
+    template: DocumentTemplate,
+    client: Client,
+    exams: list[DoctorExam],
+    context: dict[str, str],
+) -> dict[str, str]:
+    if not _template_file_names(template).intersection(SEMD196_TEMPLATE_FILES):
+        return {}
+    exam_map = _exam_map(exams)
+    chairman = exam_map.get("chairman")
+    fields = dict(chairman.fields_json or {}) if chairman is not None else {}
+    female = _semd196_is_female(client)
+
+    def value(field_key: str, default: str = "") -> str:
+        raw = fields.get(field_key)
+        # Поля нет (карточка до этой формы) — текст бланка; стёртое — пусто.
+        return default if raw is None else " ".join(str(raw).split())
+
+    overrides: dict[str, str] = {}
+    for field_key, default in semd196_default_fields(female).items():
+        overrides[_semd196_token(field_key)] = value(field_key, default)
+    for field_key in SEMD196_BLANK_FIELDS:
+        overrides[_semd196_token(field_key)] = value(field_key) or "\u00a0" * SEMD196_BLANK_WIDTH
+    heart_rate = value("semd196EkgHeartRate")
+    if heart_rate.isdigit():
+        overrides["Semd196EkgHeartRate"] = f"{heart_rate} уд/мин"
+    visit_date = _parse_chairman_exam_date(context.get("VisitDate"))
+    overrides["Semd196EkgDate"] = value(
+        "semd196EkgDate", visit_date.strftime("%d.%m.%Y") if visit_date else ""
+    ) or "\u00a0" * SEMD196_BLANK_WIDTH
+
+    # ФИО врачей печатаются фамилией с инициалами. Пустое поле — врач осмотра
+    # (или врач из карточки клиента). Строки врачей и «Ф.И.О. врача выдавшего»
+    # в бланке ещё правит замена ФИО бланка 086у по ключам Certificate086*,
+    # поэтому они получают те же короткие ФИО.
+    for role_id, key, _ in SEMD196_DOCTORS:
+        exam_doctor = str(_exam_export_with_client_doctor(exam_map.get(role_id), client, role_id).get("doctor") or "")
+        doctor = _ekg_doctor_short_name(_first_non_empty(value(f"semd196{key}Doctor"), exam_doctor))
+        overrides[f"Semd196{key}Doctor"] = doctor
+        overrides[f"Certificate086{key}Doctor"] = doctor
+    overrides["Certificate086IssuerDoctor"] = _ekg_doctor_short_name(context.get("Certificate086IssuerDoctor"))
+    return overrides
+
+
 def _pool_doctor_context_overrides(
     template: DocumentTemplate,
     exams: list[DoctorExam],
@@ -7226,6 +7336,7 @@ def generate_document(
         context.update(_chairman_certificate_date_context_overrides(template, document_exams))
         context.update(_pool_doctor_context_overrides(template, document_exams, context))
         context.update(_gto_context_overrides(template, document_exams, context))
+        context.update(_semd196_context_overrides(template, client, document_exams, context))
         context.update(_ekg_context_overrides(template, document_exams, context))
         context.update(_lmk_context_overrides(template, context))
         context.setdefault("CertificateNumber", "")

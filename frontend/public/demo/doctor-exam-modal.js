@@ -1625,6 +1625,221 @@
     `;
   }
 
+  // Справка СЭМД-196 (бланки 086у для мужчин и женщин). У каждого поля карточки
+  // свой атрибут шаблона: поле semd196X печатается в [Semd196X]. Значения по
+  // умолчанию — текст бланка заказчика, тот же список у сервера
+  // (semd196_default_fields в document_generator.py). ФИО врачей печатаются
+  // фамилией с инициалами; строка гинеколога есть только у женщин.
+  const SEMD196_DOCTORS = [
+    { role: "therapist", key: "Therapist", label: "Терапевт", conclusion: ["Пр здоров", "Пр здорова"], placeholder: "Заключение терапевта" },
+    { role: "surgeon", key: "Surgeon", label: "Хирург", conclusion: "хирургической патологии не выявлено", placeholder: "Заключение хирурга" },
+    { role: "neurologist", key: "Neurologist", label: "Невролог", conclusion: "очаговой неврологической симптоматики не выявлено", placeholder: "Заключение невролога" },
+    { role: "ophthalmologist", key: "Ophthalmologist", label: "Офтальмолог", conclusion: "патологии органа зрения не выявлено", placeholder: "Заключение офтальмолога" },
+    { role: "otolaryngologist", key: "Otolaryngologist", label: "Оториноларинголог", conclusion: "патологии ЛОР-органов не выявлено", placeholder: "Заключение ЛОР-врача" },
+    { role: "gynecologist", key: "Gynecologist", label: "Гинеколог", conclusion: "практически здорова", placeholder: "Заключение гинеколога", femaleOnly: true },
+  ];
+  const SEMD196_TEXT_DEFAULTS = {
+    semd196PastDiseases: "ОРВИ",
+    semd196Vaccinations: "по возрасту",
+    semd196EkgRhythm: "синусовый",
+    semd196EkgAxis: "нормальная",
+    semd196EkgComplexes: "без особенностей",
+    semd196CytologyResult: "без патологии.",
+    semd196BacterioscopyResult: "без патологии.",
+    semd196Contraindications: "Медицинские противопоказания для обучения отсутствуют.",
+    semd196HealthGroup: "1 (основная)",
+  };
+  const SEMD196_SUITABILITY_DEFAULTS = [
+    "Годен к поступлению (на работу) в вышеуказанное заведение",
+    "Годна к поступлению (на работу) в вышеуказанное заведение",
+  ];
+
+  function isFemaleClient(client) {
+    const sex = String(client?.sex || client?.rawApiClient?.sex || client?.gender || "").toLowerCase();
+    if (/^(f|female|woman|ж|жен|женский)$/.test(sex) || sex.includes("жен")) return true;
+    if (/^(m|male|man|м|муж|мужской)$/.test(sex) || sex.includes("муж")) return false;
+    const patronymic = String(client?.fullName || "").trim().split(/\s+/)[2] || "";
+    return /(вна|чна|ична)$/i.test(patronymic);
+  }
+
+  // «Сибирцев Вячеслав Александрович» → «Сибирцев В.А.», как печатает сервер.
+  function shortDoctorName(value) {
+    const words = String(value || "").trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return "";
+    const [surname, ...rest] = words;
+    const initials = [];
+    rest.forEach((word) => {
+      const letters = Array.from(word).filter((char) => /\p{L}/u.test(char));
+      if (word.includes(".")) initials.push(...letters);
+      else if (letters.length) initials.push(letters[0]);
+    });
+    return initials.length ? `${surname} ${initials.join(".")}.` : surname;
+  }
+
+  function renderSemd196ChairmanClassic(template, exam, client, chairmanInfo) {
+    const fields = exam.fields || {};
+    const female = isFemaleClient(client);
+    const fullName = client?.fullName || client?.name || client?.fio || "Клиент";
+    const rawClient = client?.rawApiClient || {};
+    const address = client?.registration || rawClient.registration_text || rawClient.address_text || client?.address || "";
+    const workPlace = client?.workPlace || rawClient.work_place || "";
+    const defaults = {
+      ...SEMD196_TEXT_DEFAULTS,
+      semd196Suitability: SEMD196_SUITABILITY_DEFAULTS[female ? 1 : 0],
+    };
+    SEMD196_DOCTORS.forEach((doctor) => {
+      const conclusion = Array.isArray(doctor.conclusion) ? doctor.conclusion[female ? 1 : 0] : doctor.conclusion;
+      defaults[`semd196${doctor.key}Conclusion`] = conclusion;
+      const doctorExam = window.getDoctorExam?.(exam.clientId, exam.visitId, doctor.role) || null;
+      defaults[`semd196${doctor.key}Doctor`] = shortDoctorName(doctorExam?.doctorName || client?.[doctor.role] || "");
+    });
+    // Поля нет — значение бланка; стёртое председателем поле остаётся пустым.
+    const value = (key) => String(fields[key] ?? defaults[key] ?? "");
+    const input = (key, placeholder = "", options = {}) => `
+      <input
+        class="doctor-classic-input semd196-input"
+        type="text"
+        name="${escapeHtml(key)}"
+        value="${escapeHtml(value(key))}"
+        placeholder="${escapeHtml(placeholder)}"
+        ${options.date ? "data-date-mask" : ""}
+        ${options.readonly ? "readonly" : ""}
+      />
+    `;
+    const textarea = (key, placeholder = "") => `
+      <textarea class="doctor-classic-textarea semd196-textarea" name="${escapeHtml(key)}" placeholder="${escapeHtml(placeholder)}">${escapeHtml(value(key))}</textarea>
+    `;
+    const field = (label, control, className = "") => `
+      <label class="semd196-field ${className}"><span>${escapeHtml(label)}</span>${control}</label>
+    `;
+    const staticField = (label, text, className = "") => `
+      <div class="semd196-field ${className}"><span>${escapeHtml(label)}</span><div class="doctor-classic-input doctor-classic-static ${text ? "" : "doctor-classic-static--empty"}">${escapeHtml(text || "не указано")}</div></div>
+    `;
+    const section = (title, body, note = "") => `
+      <section class="semd196-section">
+        <div class="semd196-section__head"><h3>${escapeHtml(title)}</h3>${note ? `<small>${escapeHtml(note)}</small>` : ""}</div>
+        ${body}
+      </section>
+    `;
+    const study = (title, body) => `<div class="semd196-study"><h4>${escapeHtml(title)}</h4><div class="semd196-grid">${body}</div></div>`;
+    const doctorRows = SEMD196_DOCTORS.filter((doctor) => female || !doctor.femaleOnly)
+      .map((doctor) => `
+        <div class="semd196-doctor-row">
+          <strong>${escapeHtml(doctor.label)}</strong>
+          ${input(`semd196${doctor.key}Conclusion`, doctor.placeholder)}
+          ${input(`semd196${doctor.key}Doctor`, "ФИО врача")}
+        </div>
+      `)
+      .join("");
+
+    return `
+      <div class="doctor-classic-backdrop" data-doctor-exam-modal>
+        <div class="chairman-window semd196-chairman-window">
+          <div class="doctor-classic-titlebar">
+            <div class="doctor-classic-title doctor-classic-title--stacked">
+              <span>${escapeHtml(chairmanInfo.label || "Председатель: справка СЭМД-196")}</span>
+              <small>${escapeHtml(chairmanInfo.templateName || "Справка СЭМД-196")}</small>
+            </div>
+            <button type="button" class="doctor-classic-close" data-doctor-exam-close>×</button>
+          </div>
+
+          <form
+            class="chairman-form chairman-form--semt196 semd196-chairman-form"
+            data-doctor-exam-form
+            data-exam-id="${escapeHtml(exam.id)}"
+            data-doctor-role-id="${escapeHtml(template.id)}"
+            data-chairman-form-type="semt196"
+          >
+            <section class="semd196-section semd196-patient">
+              <label class="semd196-field semd196-field--wide">
+                <span>Фамилия, имя, отчество</span>
+                <input class="doctor-classic-input doctor-classic-input--fio" type="text" name="patientFullName" value="${escapeHtml(fullName)}" readonly />
+              </label>
+              <div class="semd196-field"><span>Дата рождения</span>${birthDateStatic(client, "div")}</div>
+              ${staticField("Место регистрации", address)}
+              ${staticField("Место учёбы, работы", workPlace, "semd196-field--wide")}
+              <div class="semd196-hint">ФИО, дата рождения, адрес и место учёбы или работы берутся из карточки клиента.</div>
+            </section>
+
+            ${section("Анамнез", `
+              <div class="semd196-grid semd196-grid--two">
+                ${field("Перенесённые заболевания", textarea("semd196PastDiseases", "Укажите перенесённые заболевания"))}
+                ${field("Профилактические прививки", textarea("semd196Vaccinations", "Сведения о прививках"))}
+              </div>
+            `)}
+
+            ${section("Объективные данные и состояние здоровья", `
+              <div class="semd196-doctor-row semd196-doctor-row--head">
+                <span>Специалист</span><span>Диагноз / заключение</span><span>ФИО врача</span>
+              </div>
+              ${doctorRows}
+            `, "Результаты осмотров специалистов")}
+
+            ${section("Инструментальные исследования", `
+              ${study("Флюорография (ФЛГ)", `
+                ${field("Дата исследования", input("semd196FluorographyDate", "дд.мм.гггг", { date: true }))}
+                ${field("Результат ФЛГ", input("semd196FluorographyResult", "Заключение исследования"), "semd196-field--span2")}
+              `)}
+              ${study("ЭКГ", `
+                ${field("Дата ЭКГ", input("semd196EkgDate", "дата обращения", { date: true }))}
+                ${field("Ритм", input("semd196EkgRhythm", "Характеристика ритма"))}
+                ${field("ЧСС", input("semd196EkgHeartRate", "уд/мин"))}
+                ${field("Электрическая позиция сердца", input("semd196EkgAxis", "Результат"))}
+                ${field("ЭКГ-комплексы", input("semd196EkgComplexes", "Характеристика комплексов"), "semd196-field--span2")}
+              `)}
+            `)}
+
+            ${section("Лабораторные исследования", `
+              ${study("Общий анализ крови (ОАК)", `
+                ${field("Дата ОАК", input("semd196OakDate", "дд.мм.гггг", { date: true }))}
+                ${field("Hb (гемоглобин)", input("semd196OakHemoglobin", "—"))}
+                ${field("Эритроциты", input("semd196OakErythrocytes", "—"))}
+                ${field("Лейкоциты", input("semd196OakLeukocytes", "—"))}
+                ${field("Цветовой показатель", input("semd196OakColorIndex", "—"))}
+                ${field("СОЭ", input("semd196OakEsr", "—"))}
+              `)}
+              ${study("Общий анализ мочи (ОАМ)", `
+                ${field("Дата ОАМ", input("semd196OamDate", "дд.мм.гггг", { date: true }))}
+                ${field("Белок", input("semd196OamProtein", "—"))}
+                ${field("Глюкоза", input("semd196OamGlucose", "—"))}
+                ${field("Лейкоциты (в п/зр.)", input("semd196OamLeukocytes", "—"))}
+                ${field("Эритроциты (в п/зр.)", input("semd196OamErythrocytes", "—"))}
+              `)}
+              ${study("Биохимический анализ крови", `
+                ${field("Дата анализа", input("semd196BiochemistryDate", "дд.мм.гггг", { date: true }))}
+                ${field("Холестерин", input("semd196BiochemistryCholesterol", "—"))}
+                ${field("Глюкоза", input("semd196BiochemistryGlucose", "—"))}
+              `)}
+              <div class="semd196-grid semd196-grid--two">
+                ${study("Мазок на онкоцитологию", `
+                  ${field("Дата", input("semd196CytologyDate", "дд.мм.гггг", { date: true }))}
+                  ${field("Результат", input("semd196CytologyResult", "Заключение"), "semd196-field--span2")}
+                `)}
+                ${study("Бактериоскопия", `
+                  ${field("Дата", input("semd196BacterioscopyDate", "дд.мм.гггг", { date: true }))}
+                  ${field("Результат", input("semd196BacterioscopyResult", "Заключение"), "semd196-field--span2")}
+                `)}
+              </div>
+            `, "По результатам анализов")}
+
+            ${section("Заключение о профессиональной пригодности", `
+              ${field("Заключение о пригодности к поступлению / работе", textarea("semd196Suitability", "Введите заключение о профессиональной пригодности"))}
+              <div class="semd196-grid semd196-grid--two">
+                ${field("Медицинские противопоказания для обучения", textarea("semd196Contraindications", "Укажите наличие или отсутствие противопоказаний"))}
+                ${field("Группа здоровья", input("semd196HealthGroup", "Укажите группу здоровья"))}
+              </div>
+            `, "Заполняет председатель")}
+
+            <div class="chairman-actions semd196-actions">
+              <button type="submit" class="chairman-action-btn">Сохранить</button>
+              <button type="button" class="chairman-action-btn" data-doctor-exam-close>Отмена</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+  }
+
   // Таблица «Лабораторные и инструментальные исследования» выписки из амб.
   // карты профа: строки в порядке бланка, ключ полей карточки (<ключ>Date,
   // <ключ>Result) и заготовка результата из бланка. Тот же список печатает
@@ -1857,6 +2072,9 @@
     }
     if (chairmanType === "certificate095") {
       return renderCertificate095ChairmanClassic(template, exam, client, chairmanInfo);
+    }
+    if (chairmanType === "semt196") {
+      return renderSemd196ChairmanClassic(template, exam, client, chairmanInfo);
     }
     if (chairmanType === "prof") {
       return renderProfChairmanClassic(template, exam, client, chairmanInfo);
