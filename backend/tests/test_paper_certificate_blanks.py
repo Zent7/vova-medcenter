@@ -166,6 +166,16 @@ class PaperCertificateBlanksTests(unittest.TestCase):
         missing = sorted({s for s in window_series + auto_create_series if s not in own_types and s not in known})
         self.assertEqual(missing, [])
 
+    def test_semd196_series_keeps_its_old_typo_numbers(self):
+        """До декабря 2026 справку СЭМД-196 нумеровали серией «СЭНД» (опечатка).
+
+        Новые номера получают серию «СЭМД», а уже выданные «СЭНД…» остаются справками
+        на бумаге и не попадают в серии строгих бланков ВУ.
+        """
+
+        for series in ("СЭМД", "сэмд", "Сэмд", "СЭНД", "сэнд"):
+            self.assertIn(series, PAPER_CERTIFICATE_SERIES)
+
 
 if __name__ == "__main__":
     unittest.main()

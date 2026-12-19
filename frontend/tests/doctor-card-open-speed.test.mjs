@@ -42,5 +42,7 @@ test("тихая догрузка разделов не перерисовыва
 });
 
 test("токен кэша app.js поднят", () => {
-  assert.match(indexSource, /app\.js\?v=20261219-doctor-card-speed-v1/);
+  // Не ниже токена этого изменения: следующие правки app.js поднимают его дальше.
+  const token = indexSource.match(/app\.js\?v=(\d{8})-/);
+  assert.ok(token && token[1] >= "20261219", "токен app.js не поднят");
 });

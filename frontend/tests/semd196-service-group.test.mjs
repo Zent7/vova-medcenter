@@ -64,10 +64,10 @@ test("driver chooser omits the separate revocation service previously labeled С
   assert.equal(context.getVisibleClientServices(3).length, 2);
   assert.equal(services.find((service) => service.id === 44).groupId, 3);
   context.appState.clientServiceGroupFilter = "8";
-  assert.match(context.renderClientServiceSelector(), /СЭНД/);
+  assert.match(context.renderClientServiceSelector(), /СЭМД без ФЛГ/);
 });
 
-test("two СЭМД-196 chips name their ФЛГ variant while the series stays СЭНД", () => {
+test("two СЭМД-196 chips name their ФЛГ variant while the series is СЭМД, not the old typo СЭНД", () => {
   const services = [
     { id: 41, backendId: 41, legacySourceId: 43, name: "Справка по форме СЭМД-196 без ФЛГ", groupId: 8 },
     { id: 42, backendId: 42, legacySourceId: 44, name: "Справка по форме СЭМД-196 с ФЛГ", groupId: 8 },
@@ -81,17 +81,32 @@ test("two СЭМД-196 chips name their ФЛГ variant while the series stays С
   ].join("\n"), context);
   context.appState.clientServiceGroupFilter = "8";
   const html = context.renderClientServiceSelector();
-  assert.match(html, /<span>СЭНД без ФЛГ<\/span>/);
-  assert.match(html, /<span>СЭНД с ФЛГ<\/span>/);
+  assert.match(html, /<span>СЭМД без ФЛГ<\/span>/);
+  assert.match(html, /<span>СЭМД с ФЛГ<\/span>/);
+  assert.doesNotMatch(html, /СЭНД/);
   assert.match(html, /<span>ФЛГ<\/span>/);
-  assert.equal(context.buildServiceSeriesAbbreviation(services[0]), "СЭНД");
-  assert.equal(context.buildServiceSeriesAbbreviation(services[1]), "СЭНД");
+  assert.equal(context.buildServiceSeriesAbbreviation(services[0]), "СЭМД");
+  assert.equal(context.buildServiceSeriesAbbreviation(services[1]), "СЭМД");
+});
+
+test("the dashboard column names the ФЛГ variant of each СЭМД-196 certificate", () => {
+  const services = [
+    { id: 41, legacySourceId: 43, name: "Справка по форме СЭМД-196 без ФЛГ", groupId: 8 },
+    { id: 42, legacySourceId: 44, name: "Справка по форме СЭМД-196 с ФЛГ", groupId: 8 },
+    { id: 45, legacySourceId: 45, name: "ФЛЮОРОГРАФИЯ", groupId: 8 },
+  ];
+  const context = catalog({ services });
+  vm.runInContext(functionSource(appSource, "formatAdmissionServiceSeriesList"), context);
+  const names = services.map((service) => service.name);
+  assert.equal(context.formatAdmissionServiceSeriesList(names.slice(0, 1)), "СЭМД без ФЛГ");
+  assert.equal(context.formatAdmissionServiceSeriesList(names.slice(1, 2)), "СЭМД с ФЛГ");
+  assert.equal(context.formatAdmissionServiceSeriesList(names), "СЭМД без ФЛГ, СЭМД с ФЛГ, ФЛГ");
 });
 
 test("custom services never use their database ID as a legacy abbreviation ID", () => {
   const context = catalog();
-  assert.notEqual(context.buildServiceSeriesAbbreviation({ id: 43, name: "Новая услуга" }), "СЭНД");
-  assert.equal(context.buildServiceSeriesAbbreviation({ id: 100, legacy_source_id: 44, name: "Справка" }), "СЭНД");
+  assert.notEqual(context.buildServiceSeriesAbbreviation({ id: 43, name: "Новая услуга" }), "СЭМД");
+  assert.equal(context.buildServiceSeriesAbbreviation({ id: 100, legacy_source_id: 44, name: "Справка" }), "СЭМД");
 });
 
 test("cached СЭНД disappears from Услуги → ВУ and remains available in Справки", () => {

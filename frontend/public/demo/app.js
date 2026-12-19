@@ -896,7 +896,8 @@ function formatAdmissionServiceSeriesList(services, options = {}) {
           Array.isArray(structuredServices) &&
           structuredServices.find((item) => item.name === name)) ||
         { name };
-      return buildServiceSeriesAbbreviation(service, options);
+      // Столбец на главной различает справки СЭМД-196 с ФЛГ и без ФЛГ, как кнопки услуг.
+      return buildServiceChipLabel(service, options);
     })
     .filter(Boolean)
     .join(", ");
@@ -1532,7 +1533,7 @@ function markClientChanged(client, isCreated = false) {
 }
 
 function refreshServiceCatalog() {
-  // Старое сохранение браузера может вернуть СЭНД в ВУ даже при исправленном API.
+  // Старое сохранение браузера может вернуть СЭМД-196 в ВУ даже при исправленном API.
   structuredServices.forEach(normalizeSemd196ServiceGroup);
   data.serverServices.forEach(normalizeSemd196ServiceGroup);
   const source = data.serverServicesLoaded ? data.serverServices : [];
@@ -11352,7 +11353,7 @@ const CHAIRMAN_CERTIFICATE_PRINT_SERIES = new Map([
   ["070", "070у"],
   ["082", "082у"],
   ["095", "095у"],
-  ["semt196", "СЭНД"],
+  ["semt196", "СЭМД"],
 ]);
 
 const CHAIRMAN_CERTIFICATE_PRINT_GROUPS = new Map([
@@ -11378,7 +11379,7 @@ function getChairmanBlankSeriesForPrintKind(printKind) {
   return CHAIRMAN_PRINT_BLANK_SERIES.get(String(printKind || "").toLowerCase()) || "";
 }
 
-const CHAIRMAN_AUTO_CREATE_BLANK_SERIES = new Set(["29Н", "БАСС", "СПОРТ", "ГТО", "ГТ", "ГС", "072У", "070У", "082У", "086У", "095У", "СЭНД"]);
+const CHAIRMAN_AUTO_CREATE_BLANK_SERIES = new Set(["29Н", "БАСС", "СПОРТ", "ГТО", "ГТ", "ГС", "072У", "070У", "082У", "086У", "095У", "СЭМД"]);
 
 // Справка ЛМК печатается на чистом листе А4: номерной бланк ей не нужен,
 // порядковый номер подставляет бэкенд при генерации документа.
@@ -11896,14 +11897,14 @@ const SERVICE_SERIES_OVERRIDES = new Map([
   ["капельница", "КАПЕЛЬНИЦА"],
   ["лмк справка", "ЛМК"],
   ["морская медицинская комиссия", "МОРСКАЯ"],
-  ["справка по форме сэмд-196", "СЭНД"],
-  ["справка по форме сэмд-196 без флг", "СЭНД"],
-  ["справка по форме сэмд-196 с флг", "СЭНД"],
-  ["сэмд-196", "СЭНД"],
-  ["сэмт-196", "СЭНД"],
-  ["сэмт 196", "СЭНД"],
-  ["сэмт-196 без флг", "СЭНД"],
-  ["сэмт-196 с флг", "СЭНД"],
+  ["справка по форме сэмд-196", "СЭМД"],
+  ["справка по форме сэмд-196 без флг", "СЭМД"],
+  ["справка по форме сэмд-196 с флг", "СЭМД"],
+  ["сэмд-196", "СЭМД"],
+  ["сэмт-196", "СЭМД"],
+  ["сэмт 196", "СЭМД"],
+  ["сэмт-196 без флг", "СЭМД"],
+  ["сэмт-196 с флг", "СЭМД"],
   ["флюорография", "ФЛГ"],
   ["узи брюшной полости", "УЗИ ОБП"],
   ["узи молочных желез", "УЗИ МЖ"],
@@ -11932,8 +11933,8 @@ const SERVICE_ABBREVIATION_BY_LEGACY_ID = new Map([
   [38, "Морская"],
   [40, "342н псих осв"],
   [42, "ЛМК справка"],
-  [43, "СЭНД"],
-  [44, "СЭНД"],
+  [43, "СЭМД"],
+  [44, "СЭМД"],
   [45, "ФЛГ"],
 ]);
 
@@ -11977,7 +11978,7 @@ function getDriverPrintCertificateType(series) {
   if (normalized.includes("экг")) return "ekg";
   if (normalized.includes("лмк")) return "lmk";
   if (normalized.includes("гимс")) return "gims";
-  // СЭНД (СЭМД-196) — справка на бумаге с автономером: в окне ВУ её серии не место.
+  // СЭМД-196 (серия СЭМД, в старых записях СЭНД) — справка на бумаге с автономером: в окне ВУ её серии не место.
   if (normalized.includes("сэнд") || normalized.includes("сэмд")) return "semt196";
   if (normalized.includes("4026") || normalized.includes("чод")) return "chod";
   if (normalized.includes("охран")) return "guard";
@@ -12127,14 +12128,15 @@ function buildServiceSeriesAbbreviation(service, options = {}) {
     .trim();
 }
 
-// Подпись кнопки услуги в окне клиента. Серия СЭНД общая для обеих справок СЭМД-196:
-// она уходит в бланки и выбор серии, поэтому не меняется, а на кнопке указываем ФЛГ.
+// Подпись услуги в окне клиента и в столбце на главной. Серия СЭМД общая для обеих
+// справок СЭМД-196: она уходит в бланки и выбор серии, а в подписи указываем ФЛГ.
+// До декабря 2026 серия называлась «СЭНД» (опечатка); старые номера так и остались.
 function buildServiceChipLabel(service, options = {}) {
   const series = buildServiceSeriesAbbreviation(service, options);
-  if (series !== "СЭНД") return series;
+  if (series !== "СЭМД") return series;
   const name = String(service?.name || "");
-  if (/без\s+флг/i.test(name)) return "СЭНД без ФЛГ";
-  if (/с\s+флг/i.test(name)) return "СЭНД с ФЛГ";
+  if (/без\s+флг/i.test(name)) return "СЭМД без ФЛГ";
+  if (/с\s+флг/i.test(name)) return "СЭМД с ФЛГ";
   return series;
 }
 

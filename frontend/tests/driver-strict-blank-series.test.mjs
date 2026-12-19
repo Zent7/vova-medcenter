@@ -38,7 +38,7 @@ test("a driver series that names no certificate is a strict blank", () => {
 });
 
 test("certificate series keep their automatic numbers", () => {
-  for (const series of ["ГТО", "095У", "095у", "086у (М)", "СПОРТ", "БАСС", "29Н", "ДРАГ", "СЭНД", "13082", "ЭКГ"]) {
+  for (const series of ["ГТО", "095У", "095у", "086у (М)", "СПОРТ", "БАСС", "29Н", "ДРАГ", "СЭМД", "СЭНД", "13082", "ЭКГ"]) {
     assert.equal(isStrictDriverBlankSeries(series, DRIVER), false, series);
   }
 });
