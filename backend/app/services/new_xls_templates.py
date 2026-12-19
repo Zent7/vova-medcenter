@@ -682,6 +682,10 @@ _PROF2_FIELDS = _legacy_fields(
         ("reference_date", (4, 29)), ("patient_name", (8, 6)), ("birth_and_sex", (10, 1)),
         ("address", (11, 1)), ("company", (14, 10)), ("examination_date", (21, 17)),
         ("position", (28, 1)), ("harmfulness", (30, 1)), ("signature_date", (39, 2)),
+        # Поля карточки председателя 342н. Стоят в конце: метки прежних полей
+        # пронумерованы по их месту в спецификации.
+        ("department", (16, 6)), ("employer_phone", (16, 27)), ("employer_email", (16, 31)),
+        ("okved", (20, 1)), ("contraindications", (35, 29)),
     ),
 )
 
@@ -852,6 +856,11 @@ _PROF2_LABELS = {
     "position": "Должность",
     "harmfulness": "Вредности",
     "signature_date": "Дата подписи",
+    "department": "Подразделение",
+    "employer_phone": "Телефон работодателя",
+    "employer_email": "Email работодателя",
+    "okved": "ОКВЭД",
+    "contraindications": "Противопоказания",
 }
 
 _PROF_CONCLUSION_29N_LABELS = {

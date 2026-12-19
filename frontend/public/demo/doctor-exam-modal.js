@@ -1329,6 +1329,202 @@
     `;
   }
 
+  // Справка 342н (заключение врачебной психиатрической комиссии). Окно целиком
+  // помещается в экран без прокрутки. Все поля правятся; пока поле не сохранено,
+  // в нём стоит значение из карточки клиента или из осмотра психиатра.
+  const PSYCH342_WORK_FACTORS_DEFAULT = "не имеет";
+
+  function psych342SexLabel(value) {
+    const text = String(value || "").trim().toLowerCase();
+    if (text.startsWith("м") || text === "male") return "Мужской";
+    if (text.startsWith("ж") || text === "f" || text === "female") return "Женский";
+    return String(value || "").trim();
+  }
+
+  function psych342PsychiatristDefaults(exam) {
+    const psychiatristExam = window.getDoctorExam?.(exam.clientId, exam.visitId, "psychiatrist") || null;
+    const psych = psychiatristExam?.fields || {};
+    const join = (parts) => parts.filter(([, value]) => String(value ?? "").trim())
+      .map(([label, value]) => (label ? `${label} ${String(value).trim()}` : String(value).trim()))
+      .join(", ");
+    const anamnesis = join([
+      ["наследственность", psych.anamnesisHeredity],
+      ["перенесенные травмы, заболевания:", psych.anamnesisDiseases],
+    ]);
+    const mental = [
+      join([
+        ["ориентировка", psych.mentalOrientation],
+        ["настроение", psych.mentalMood],
+        ["на вопросы отвечает", psych.mentalAnswers],
+        ["галлюцинации", psych.mentalHallucinations],
+        ["память", psych.mentalMemory],
+        ["интеллект", psych.mentalIntellect],
+      ]),
+      String(psych.mentalNote ?? "").trim(),
+    ].filter(Boolean).join(". ");
+    const capitalize = (text) => (text ? text.charAt(0).toUpperCase() + text.slice(1) : "");
+    return {
+      psych342Complaints: capitalize(String(psych.complaints ?? "").trim()),
+      psych342Anamnesis: capitalize(anamnesis),
+      psych342MentalStatus: capitalize(mental),
+      psych342ExamResults: String(psych.diagnosisShort ?? "").trim(),
+    };
+  }
+
+  function renderPsych342ChairmanClassic(template, exam, client, chairmanInfo) {
+    const fields = exam.fields || {};
+    const rawClient = client?.rawApiClient || {};
+    const placeholderBirthDate = "01.01.1900";
+    const clientBirthDate = client?.birthDate || window.formatApiDate?.(rawClient.birth_date) || "";
+    const referenceNumber = String(client?.referenceNumber || rawClient.reference_number || "").trim();
+    const visitDate = window.formatApiDate?.(client?.encounterDate) || "";
+    const psychiatristDefaults = psych342PsychiatristDefaults(exam);
+    const defaults = {
+      psych342PatientName: client?.fullName || client?.name || client?.fio || "",
+      psych342BirthDate: clientBirthDate === placeholderBirthDate ? "" : clientBirthDate,
+      psych342Sex: psych342SexLabel(client?.sex || rawClient.sex),
+      psych342Organization: client?.workPlace || rawClient.work_place || rawClient.organization || "",
+      psych342Department: "",
+      psych342Position: client?.profession || rawClient.profession || "",
+      psych342Okved: "",
+      psych342EmployerPhone: "",
+      psych342EmployerEmail: "",
+      psych342Referral: referenceNumber
+        ? `Направление № ${referenceNumber}${visitDate ? ` от ${visitDate}` : ""}`
+        : "",
+      psych342ActivityType: String(fields.medicalRequirements || rawClient.indications || "").trim(),
+      psych342WorkFactors: PSYCH342_WORK_FACTORS_DEFAULT,
+      ...psychiatristDefaults,
+      psych342Decision: "",
+      psych342Justification: "",
+    };
+    // Сохранённое поле (даже пустое) важнее значения по умолчанию.
+    const value = (key) => String(Object.hasOwn(fields, key) && fields[key] != null ? fields[key] : defaults[key] ?? "");
+    const input = (key, label, options = {}) => `
+      <label class="psych342-field ${escapeHtml(options.className || "")}">
+        <span>${escapeHtml(label)}</span>
+        <input
+          class="psych342-input"
+          type="text"
+          name="${key}"
+          value="${escapeHtml(value(key))}"
+          placeholder="${escapeHtml(options.placeholder || "—")}"
+          ${options.dateMask ? "data-date-mask" : ""}
+        />
+      </label>
+    `;
+    const textarea = (key, label, placeholder, className = "") => `
+      <label class="psych342-field psych342-field--grow ${escapeHtml(className)}">
+        <span>${escapeHtml(label)}</span>
+        <textarea class="psych342-textarea" name="${key}" placeholder="${escapeHtml(placeholder)}">${escapeHtml(value(key))}</textarea>
+      </label>
+    `;
+    const sexValue = value("psych342Sex");
+    const sexOptions = ["", "Мужской", "Женский"];
+    if (sexValue && !sexOptions.includes(sexValue)) sexOptions.push(sexValue);
+    const decision = value("psych342Decision");
+    const decisionOption = (option) => `
+      <label class="psych342-decision${decision === option ? " psych342-decision--on" : ""}">
+        <input type="radio" name="psych342Decision" value="${option}" ${decision === option ? "checked" : ""} />
+        <span>${option}</span>
+      </label>
+    `;
+    const status = exam.status === "completed" || exam.isCompleted ? "Сохранено" : "Черновик";
+    const icon = (path) => `<svg class="psych342-icon" viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
+
+    return `
+      <div class="doctor-classic-backdrop" data-doctor-exam-modal>
+        <div class="chairman-window psych342-chairman-window">
+          <div class="doctor-classic-titlebar">
+            <div class="doctor-classic-title doctor-classic-title--stacked">
+              <span>Заключение психиатрической комиссии</span>
+              <small>Обязательное психиатрическое освидетельствование · ${escapeHtml(chairmanInfo.templateName || "Справка 342н")}</small>
+            </div>
+            <button type="button" class="doctor-classic-close" data-doctor-exam-close>×</button>
+          </div>
+
+          <form
+            class="chairman-form chairman-form--psych342 psych342-chairman-form"
+            data-doctor-exam-form
+            data-exam-id="${escapeHtml(exam.id)}"
+            data-doctor-role-id="${escapeHtml(template.id)}"
+            data-chairman-form-type="psych342"
+          >
+            <div class="psych342-grid">
+              <section class="psych342-card psych342-card--patient">
+                <h3>${icon('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>')}Пациент</h3>
+                <div class="psych342-fields psych342-fields--patient">
+                  ${input("psych342PatientName", "ФИО", { className: "psych342-field--wide" })}
+                  ${input("psych342BirthDate", "Дата рождения", { dateMask: true, placeholder: "дд.мм.гггг" })}
+                  <label class="psych342-field">
+                    <span>Пол</span>
+                    <select class="psych342-input" name="psych342Sex">
+                      ${sexOptions.map((option) => `<option value="${escapeHtml(option)}" ${option === sexValue ? "selected" : ""}>${escapeHtml(option || "—")}</option>`).join("")}
+                    </select>
+                  </label>
+                </div>
+              </section>
+
+              <section class="psych342-card psych342-card--employer">
+                <h3>${icon('<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M10 21v-4h4v4"/>')}Работодатель</h3>
+                <div class="psych342-fields psych342-fields--employer">
+                  ${input("psych342Organization", "Организация")}
+                  ${input("psych342Department", "Подразделение")}
+                  ${input("psych342Position", "Должность")}
+                  ${input("psych342Okved", "ОКВЭД")}
+                  ${input("psych342EmployerPhone", "Телефон")}
+                  ${input("psych342EmployerEmail", "Электронная почта")}
+                </div>
+              </section>
+
+              <section class="psych342-card psych342-card--basis">
+                <h3>${icon('<path d="M6 3h8l4 4v14H6z"/><path d="M9 12h6M9 16h6"/>')}Основание</h3>
+                <div class="psych342-fields psych342-fields--basis">
+                  ${input("psych342Referral", "Направление работодателя", { placeholder: "Направление № … от …" })}
+                  <label class="psych342-field">
+                    <span>Вид деятельности по приказу № 342н</span>
+                    <textarea class="psych342-textarea psych342-textarea--short" name="psych342ActivityType" placeholder="П. … Вид деятельности">${escapeHtml(value("psych342ActivityType"))}</textarea>
+                  </label>
+                  ${input("psych342WorkFactors", "Перечень выполняемых работ и вредных и (или) опасных производственных факторов", {
+                    className: "psych342-field--wide",
+                    placeholder: PSYCH342_WORK_FACTORS_DEFAULT,
+                  })}
+                </div>
+              </section>
+
+              <section class="psych342-card psych342-card--medical">
+                <h3>${icon('<rect x="5" y="4" width="14" height="17" rx="1"/><path d="M9 4V2h6v2M9 10h6M9 14h6M9 18h3"/>')}Медицинские данные</h3>
+                <div class="psych342-fields psych342-fields--medical">
+                  ${textarea("psych342Complaints", "Жалобы", "Данные осмотра психиатра")}
+                  ${textarea("psych342Anamnesis", "Анамнез", "Данные осмотра психиатра")}
+                  ${textarea("psych342MentalStatus", "Психический статус", "Данные осмотра психиатра")}
+                  ${textarea("psych342ExamResults", "Результаты обследования", "Результаты обследования")}
+                </div>
+              </section>
+
+              <section class="psych342-card psych342-card--decision">
+                <h3>${icon('<rect x="5" y="4" width="14" height="17" rx="1"/><path d="M9 4V2h6v2M9 13l2 2 4-4"/>')}Решение</h3>
+                <div class="psych342-decision-title">Пригодность к указанному виду деятельности</div>
+                <div class="psych342-decisions" data-psych342-decisions>
+                  ${decisionOption("Пригоден")}
+                  ${decisionOption("Непригоден")}
+                </div>
+                ${textarea("psych342Justification", "Медицинское обоснование", "Введите обоснование решения комиссии")}
+              </section>
+            </div>
+
+            <div class="psych342-footer">
+              <span class="psych342-status">${status}</span>
+              <div class="chairman-actions psych342-actions">
+                <button type="submit" class="chairman-action-btn psych342-save">Сохранить</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+  }
+
   // Справка 095/у: в карточке только то, что печатается в самой справке. Печатать надо
   // ровно то, что видно на экране, поэтому дату рождения берём у клиента и не даём править.
   function renderCertificate095ChairmanClassic(template, exam, client, chairmanInfo) {
@@ -1682,6 +1878,9 @@
     }
     if (chairmanType === "prof") {
       return renderProfChairmanClassic(template, exam, client, chairmanInfo);
+    }
+    if (chairmanType === "psych342") {
+      return renderPsych342ChairmanClassic(template, exam, client, chairmanInfo);
     }
     const keepEkgFieldsManual = ["lmk", "prof"].includes(chairmanType);
     const ekgValue = emptyLegacyValue(fields.ekg, ['Медицинский центр ООО "ЦМО "ЮЛМЕД" ЭКГ от 07.04.2025']);

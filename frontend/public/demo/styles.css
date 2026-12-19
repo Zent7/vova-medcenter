@@ -8542,3 +8542,273 @@ table.wst-marks__table td:last-child,
     grid-template-columns: 1fr;
   }
 }
+
+/* Справка 342н: заключение психиатрической комиссии. Окно целиком помещается
+   в экран: прокрутки нет, растягиваются только поля медицинских данных. */
+.psych342-chairman-window {
+  display: flex;
+  flex-direction: column;
+  width: min(1240px, 97vw);
+  height: min(900px, calc(100vh - 24px));
+  max-height: calc(100vh - 24px);
+  overflow: hidden;
+  background: #f3f6f9;
+}
+
+.psych342-chairman-window .doctor-classic-titlebar {
+  flex: 0 0 auto;
+  padding: 10px 16px;
+}
+
+.psych342-chairman-form {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding: 12px 14px 0;
+  color: #1d2b36;
+  font-size: 13px;
+}
+
+.psych342-grid {
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-areas:
+    "patient employer"
+    "basis basis"
+    "medical decision";
+  gap: 10px;
+}
+
+.psych342-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  padding: 10px 14px 12px;
+  border: 1px solid #dde4ec;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.psych342-card h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  color: #111c26;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.psych342-icon {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.psych342-card--patient { grid-area: patient; }
+.psych342-card--employer { grid-area: employer; }
+.psych342-card--basis { grid-area: basis; }
+.psych342-card--medical { grid-area: medical; }
+.psych342-card--decision { grid-area: decision; }
+
+.psych342-fields {
+  display: grid;
+  gap: 6px 10px;
+  min-height: 0;
+}
+
+.psych342-fields--patient {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.psych342-fields--employer {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.psych342-fields--basis {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  align-items: start;
+}
+
+.psych342-fields--medical {
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.psych342-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.psych342-field--wide {
+  grid-column: 1 / -1;
+}
+
+.psych342-field--grow {
+  flex: 1 1 auto;
+}
+
+.psych342-field > span,
+.psych342-decision-title {
+  overflow: hidden;
+  color: #5c6b78;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.psych342-input,
+.psych342-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #d6dee7;
+  border-radius: 7px;
+  padding: 6px 9px;
+  background: #f7f9fb;
+  color: #111c26;
+  font: inherit;
+  font-size: 14px;
+}
+
+.psych342-input {
+  height: 32px;
+}
+
+.psych342-textarea {
+  flex: 1 1 auto;
+  min-height: 38px;
+  resize: none;
+  line-height: 1.3;
+}
+
+.psych342-textarea--short {
+  flex: 0 0 auto;
+  height: 32px;
+  min-height: 32px;
+  resize: vertical;
+}
+
+.psych342-input:focus,
+.psych342-textarea:focus {
+  border-color: #2563a6;
+  outline: 2px solid rgba(37, 99, 166, 0.18);
+  background: #fff;
+}
+
+.psych342-input::placeholder,
+.psych342-textarea::placeholder {
+  color: #9aa6b2;
+}
+
+.psych342-decisions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
+
+.psych342-decision {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid #d6dee7;
+  border-radius: 8px;
+  background: #f7f9fb;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.psych342-decision:has(input:checked),
+.psych342-decision--on {
+  border-color: #2563a6;
+  background: #eaf2fb;
+  font-weight: 700;
+}
+
+.psych342-decision:has(input[value="Непригоден"]:checked) {
+  border-color: #b4372f;
+  background: #fbeceb;
+  color: #8f241d;
+}
+
+.psych342-footer {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px -14px 0;
+  padding: 10px 16px;
+  border-top: 1px solid #dde4ec;
+  background: #fff;
+}
+
+.psych342-status {
+  color: #5c6b78;
+  font-size: 13px;
+}
+
+.psych342-actions.chairman-actions {
+  margin-top: 0;
+}
+
+.psych342-actions .chairman-action-btn {
+  min-width: 128px;
+  min-height: 40px;
+  border-color: #d6dee7;
+  background: #fff;
+  color: #111c26;
+}
+
+.psych342-actions .chairman-action-btn.psych342-save {
+  border-color: #2563a6;
+  background: #2563a6;
+  color: #fff;
+}
+
+.psych342-actions .chairman-action-btn.psych342-save:hover:not(:disabled) {
+  background: #1d528c;
+}
+
+/* Низкий экран: лучше прокрутка внутри формы, чем обрезанные поля. */
+@media (max-height: 640px) {
+  .psych342-chairman-form {
+    overflow: auto;
+  }
+
+  .psych342-grid {
+    grid-template-rows: auto auto minmax(260px, 1fr);
+  }
+}
+
+@media (max-width: 860px) {
+  .psych342-chairman-form {
+    overflow: auto;
+  }
+
+  .psych342-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas: "patient" "employer" "basis" "medical" "decision";
+  }
+
+  .psych342-fields--medical {
+    grid-template-rows: repeat(2, minmax(90px, auto));
+  }
+}

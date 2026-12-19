@@ -2551,39 +2551,90 @@ def _fill_chod_xls_sheet(
     )
 
 
+def _psych342_sex_phrase(value: str) -> str:
+    """«мужского пола» / «женского пола» для строки о дате рождения справки 342н."""
+    text = str(value or "").strip()
+    lowered = text.casefold()
+    if lowered.startswith("муж") or lowered in {"m", "male"}:
+        return "мужского пола"
+    if lowered.startswith("жен") or lowered in {"f", "female"}:
+        return "женского пола"
+    return f"{text} пола" if text else ""
+
+
 def _fill_prof2_xls_sheet(
     source_sheet,
     target_sheet,
     context: dict[str, str],
     client: Client,
     encounter: Encounter | None,
+    exams_by_role: dict[str, DoctorExam] | None = None,
 ) -> None:
+    """Справка 342н (лист «Проф2»). Председатель правит в своей карточке все поля
+    справки; пустое поле карточки печатается из записи клиента, как раньше."""
+    chairman = (exams_by_role or {}).get("chairman")
+    card = (chairman.fields_json or {}) if chairman else {}
+
+    def card_value(key: str) -> str:
+        return _first_field_value(card, key)
+
     issue_date = encounter.encounter_date if encounter else date.today()
-    birth_date = _xls_excel_date(client.birth_date)
+    client_birth_date = (
+        client.birth_date.strftime("%d.%m.%Y")
+        if client.birth_date and client.birth_date > date(1900, 1, 1)
+        else ""
+    )
+    birth_date = card_value("psych342BirthDate") or client_birth_date
+    if birth_date == "01.01.1900":
+        birth_date = ""
+    sex_phrase = _psych342_sex_phrase(
+        card_value("psych342Sex") or context.get("SexFull") or context.get("SexCalc", "")
+    )
     birth_and_sex = " ".join(
         part
         for part in [
             f"{birth_date} года рождения," if birth_date else "",
-            f"{context.get('SexCalc', '')} пола," if context.get("SexCalc") else "",
+            f"{sex_phrase}," if sex_phrase else "",
             "зарегистрированному по адресу:",
         ]
         if part
     )
-    _write_xls_pairs(
-        target_sheet,
-        source_sheet,
-        [
-            ((4, 29), _xls_excel_date(issue_date)),
-            ((8, 6), context.get("ClientCalc", "")),
-            ((10, 1), birth_and_sex),
-            ((11, 1), context.get("AddressCalc", "")),
-            ((14, 10), context.get("CompanyName", "")),
-            ((21, 17), _xls_excel_date(issue_date)),
-            ((28, 1), _first_non_empty(context.get("Post"), context.get("PositionApplied"))),
-            ((30, 1), _first_non_empty(context.get("Harmfulness"), context.get("Services"))),
-            ((39, 2), _xls_excel_date(issue_date)),
-        ],
+    company = card_value("psych342Organization") or context.get("CompanyName", "")
+    position = card_value("psych342Position") or _first_non_empty(
+        context.get("Post"), context.get("PositionApplied")
     )
+    if position == "не указано":
+        position = ""
+    # «Перечень выполняемых работ и вредных и (или) опасных производственных
+    # факторов»: в новой карточке по умолчанию «не имеет». В карточке, где этого
+    # поля ещё нет, печатаем, как раньше, вредности клиента.
+    if "psych342WorkFactors" in card:
+        work_factors = card_value("psych342WorkFactors")
+    else:
+        work_factors = _first_non_empty(context.get("Harmfulness"), context.get("Services"))
+    pairs = [
+        ((4, 29), _xls_excel_date(issue_date)),
+        ((8, 6), card_value("psych342PatientName") or context.get("ClientCalc", "")),
+        ((10, 1), birth_and_sex),
+        ((11, 1), context.get("AddressCalc", "")),
+        ((14, 10), company),
+        ((21, 17), _xls_excel_date(issue_date)),
+        ((28, 1), position),
+        ((30, 1), work_factors),
+        ((39, 2), _xls_excel_date(issue_date)),
+    ]
+    # Эти клетки — поля шаблона: пустое поле печатается так, как стояло в бланке
+    # («-» в подразделении, «не имеет.» в конце фразы о противопоказаниях).
+    pairs += [
+        ((16, 6), card_value("psych342Department") or "-"),
+        ((16, 27), card_value("psych342EmployerPhone")),
+        ((16, 31), card_value("psych342EmployerEmail")),
+        ((20, 1), card_value("psych342Okved")),
+        # «…противопоказаний к работе в должности … не имеет.» — при решении
+        # «Непригоден» противопоказания есть.
+        ((35, 29), "имеет." if card_value("psych342Decision") == "Непригоден" else "не имеет."),
+    ]
+    _write_xls_pairs(target_sheet, source_sheet, pairs)
 
 
 def _health_group_mark(value: object) -> str:
@@ -5737,7 +5788,7 @@ def _generate_unpreserved_runtime_xls(
 
     source_sheet, target_sheet, _ = _sheet_pair(source_book, target_book, "Проф2")
     if source_sheet and target_sheet:
-        _fill_prof2_xls_sheet(source_sheet, target_sheet, context, client, encounter)
+        _fill_prof2_xls_sheet(source_sheet, target_sheet, context, client, encounter, exams_by_role)
 
     source_sheet, target_sheet, _ = _sheet_pair(source_book, target_book, "ПРОФОСМОТР")
     if source_sheet and target_sheet:

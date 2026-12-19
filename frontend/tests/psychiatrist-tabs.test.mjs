@@ -28,5 +28,5 @@ test("вкладки психиатра переключаются на мест
 });
 
 test("index.html грузит doctor-exam-modal.js с новым токеном кэша", () => {
-  assert.match(indexSource, /doctor-exam-modal\.js\?v=20261219-psy-tabs-v1/);
+  assert.match(indexSource, /doctor-exam-modal\.js\?v=20261219-psych342-card-v1/);
 });
